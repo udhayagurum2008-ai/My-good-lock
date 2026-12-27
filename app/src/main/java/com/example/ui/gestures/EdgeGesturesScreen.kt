@@ -409,7 +409,7 @@ fun EdgeGesturesScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Text(
-                                    text = "${swipe.directionLabel} • ${if (swipe.isLong) "Hold pull past 112 dp" else "Quick pull past 36 dp"}",
+                                    text = "${swipe.directionLabel} • ${if (swipe.isLong) "Hold pull past 108 dp" else "Quick pull past 36 dp"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -634,7 +634,7 @@ private fun GesturePreviewCanvas(config: GestureConfig) {
                     cornerRadius = CornerRadius(8f, 8f),
                 )
             }
-            // Straight, Diagonal Up (~28 deg), Diagonal Down (~28 deg) guides
+            // Straight, Diagonal Up (~26 deg), Diagonal Down (~26 deg) guides
             drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 30f, midY), strokeWidth = 2f)
             drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 28f, midY - 14f), strokeWidth = 2f)
             drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 28f, midY + 14f), strokeWidth = 2f)

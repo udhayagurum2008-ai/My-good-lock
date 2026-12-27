@@ -200,6 +200,7 @@ fun VolumePanelScreen(
                                 icon = Icons.Rounded.MusicNote,
                                 label = "Media",
                                 value = state.levels.media,
+                                min = state.levels.mediaMin,
                                 max = state.levels.mediaMax,
                                 onChange = { onSetStreamVolume(AudioManager.STREAM_MUSIC, it) },
                             )
@@ -207,6 +208,7 @@ fun VolumePanelScreen(
                                 icon = Icons.Rounded.RingVolume,
                                 label = "Ring",
                                 value = state.levels.ring,
+                                min = state.levels.ringMin,
                                 max = state.levels.ringMax,
                                 onChange = { onSetStreamVolume(AudioManager.STREAM_RING, it) },
                             )
@@ -214,6 +216,7 @@ fun VolumePanelScreen(
                                 icon = Icons.Rounded.Notifications,
                                 label = "Notifications",
                                 value = state.levels.notification,
+                                min = state.levels.notificationMin,
                                 max = state.levels.notificationMax,
                                 onChange = { onSetStreamVolume(AudioManager.STREAM_NOTIFICATION, it) },
                             )
@@ -221,6 +224,7 @@ fun VolumePanelScreen(
                                 icon = Icons.Rounded.Alarm,
                                 label = "Alarm",
                                 value = state.levels.alarm,
+                                min = state.levels.alarmMin,
                                 max = state.levels.alarmMax,
                                 onChange = { onSetStreamVolume(AudioManager.STREAM_ALARM, it) },
                             )
@@ -359,10 +363,12 @@ private fun LiveSliderRow(
     icon: ImageVector,
     label: String,
     value: Int,
+    min: Int = 0,
     max: Int,
     onChange: (Int) -> Unit,
 ) {
-    val pct = ((value * 100f) / max.coerceAtLeast(1)).roundToInt()
+    val span = (max - min).coerceAtLeast(1)
+    val pct = (((value - min).coerceAtLeast(0) * 100f) / span).roundToInt()
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -374,9 +380,9 @@ private fun LiveSliderRow(
             Text("$pct%", style = MaterialTheme.typography.labelLarge, color = LocalStatusColors.current.mutedText)
         }
         Slider(
-            value = value.toFloat(),
+            value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
             onValueChange = { onChange(it.roundToInt()) },
-            valueRange = 0f..max.toFloat(),
+            valueRange = min.toFloat()..max.toFloat().coerceAtLeast(min.toFloat() + 1f),
         )
     }
 }

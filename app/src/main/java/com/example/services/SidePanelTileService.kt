@@ -58,7 +58,11 @@ class SidePanelTileService : TileService() {
                         }
                     }
                     mainHandler.removeCallbacksAndMessages(null)
-                    mainHandler.postDelayed({ acc.openSidePanelNow() }, 240L)
+                    mainHandler.postDelayed({
+                        if (!app.container.serviceRegistry.isPaused.value) {
+                            acc.openSidePanelNow()
+                        }
+                    }, 300L)
                 }
             }
         }

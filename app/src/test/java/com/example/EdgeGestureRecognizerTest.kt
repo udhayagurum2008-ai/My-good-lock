@@ -52,4 +52,16 @@ class EdgeGestureRecognizerTest {
         assertTrue(rightShort.crossedShort)
         assertFalse(rightShort.crossedLong)
     }
+
+    @Test
+    fun `uses 26 degree diagonal boundary and 108dp long swipe constant`() {
+        assertEquals(108f, EdgeGestureRecognizer.LONG_THRESHOLD_DP, 0.001f)
+        assertEquals(26.0, EdgeGestureRecognizer.DIAGONAL_ANGLE_DEG, 0.001)
+        // tan(27 deg) ~= 0.5095 -> clearly diagonal
+        assertEquals(SwipeType.UP_SHORT, EdgeGestureRecognizer.classify(100f, -51f, isLong = false))
+        assertEquals(SwipeType.DOWN_LONG, EdgeGestureRecognizer.classify(100f, 51f, isLong = true))
+        // tan(25 deg) ~= 0.4663 -> clearly straight
+        assertEquals(SwipeType.STRAIGHT_SHORT, EdgeGestureRecognizer.classify(100f, -46f, isLong = false))
+        assertEquals(SwipeType.STRAIGHT_LONG, EdgeGestureRecognizer.classify(100f, 46f, isLong = true))
+    }
 }

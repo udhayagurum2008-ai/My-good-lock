@@ -45,7 +45,7 @@ sealed class QrShareStatus {
  * over Wi-Fi/hotspot via QR code.
  * - Binds explicitly to the active non-loopback IPv4 Wi-Fi InetAddress (never 0.0.0.0 or 127.0.0.1).
  * - Checks ACCESS_LOCAL_NETWORK on Android 17 (targetSdk 37+) before binding.
- * - Uses a 128-bit cryptographic one-time token, streams in 16KB buffered chunks,
+ * - Uses a 128-bit cryptographic one-time token, streams in 32KB buffered chunks,
  *   and shuts down immediately after download completion or a 10-minute countdown.
  */
 class LocalQrShareServer(private val context: Context) {
@@ -108,8 +108,8 @@ class LocalQrShareServer(private val context: Context) {
             return
         }
 
-        val url = "http://$hostIp:${socket.localPort}/dl/$token"
-        val expectedPath = "/dl/$token"
+        val url = "http://$hostIp:${socket.localPort}/d/$token"
+        val expectedPath = "/d/$token"
         var downloads = 0
         var remaining = AUTO_STOP_SECONDS
 
@@ -232,7 +232,7 @@ class LocalQrShareServer(private val context: Context) {
                 out.write(headers.toByteArray(Charsets.US_ASCII))
 
                 input.use { stream ->
-                    val buffer = ByteArray(16 * 1024)
+                    val buffer = ByteArray(32 * 1024)
                     while (true) {
                         val read = stream.read(buffer)
                         if (read <= 0) break
@@ -242,23 +242,27 @@ class LocalQrShareServer(private val context: Context) {
                 out.flush()
                 true
             }
+        }.onFailure { err ->
+            AppLog.w("QrShareServer", "handleClient failed", err)
         }.getOrDefault(false)
     }
 
     private fun writeSimpleResponse(out: OutputStream, status: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val resp = "HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-        runCatching {
+        try {
             out.write(resp.toByteArray(Charsets.US_ASCII))
             out.write(bytes)
             out.flush()
+        } catch (t: Throwable) {
+            AppLog.w("QrShareServer", "writeSimpleResponse failed", t)
         }
     }
 
     private fun queryFileMeta(uri: Uri): Pair<String, Long> {
         var name = "shared_file"
         var size = -1L
-        runCatching {
+        try {
             context.contentResolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
@@ -273,12 +277,32 @@ class LocalQrShareServer(private val context: Context) {
                     if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
                 }
             }
+        } catch (t: Throwable) {
+            AppLog.w("QrShareServer", "queryFileMeta failed", t)
         }
         return name to size
     }
 
     private fun findSiteLocalIpv4Address(): InetAddress? {
-        return runCatching {
+        // First prefer the active Wi-Fi network from ConnectivityManager.getLinkProperties
+        try {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            val active = cm?.activeNetwork
+            val caps = if (active != null) cm.getNetworkCapabilities(active) else null
+            val isWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            if (active != null && isWifi) {
+                val props = cm.getLinkProperties(active)
+                val wifiAddr = props?.linkAddresses
+                    ?.map { it.address }
+                    ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress && it.isSiteLocalAddress }
+                if (wifiAddr != null) return wifiAddr
+            }
+        } catch (t: Throwable) {
+            AppLog.w("QrShareServer", "ConnectivityManager Wi-Fi IP lookup failed", t)
+        }
+
+        // Fallback to NetworkInterface scan (covers phone hotspot / tethered LAN)
+        return try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
             var fallback: InetAddress? = null
             while (interfaces.hasMoreElements()) {
@@ -297,7 +321,10 @@ class LocalQrShareServer(private val context: Context) {
                 }
             }
             fallback
-        }.getOrNull()
+        } catch (t: Throwable) {
+            AppLog.w("QrShareServer", "NetworkInterface fallback scan failed", t)
+            null
+        }
     }
 
     private fun generateTokenHex(): String {

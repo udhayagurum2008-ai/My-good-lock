@@ -271,7 +271,7 @@ class MediaCleanerEngine(private val context: Context) {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MyGoodLock")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MyGoodLock/Compressed")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -280,21 +280,32 @@ class MediaCleanerEngine(private val context: Context) {
             return@withContext null
         }
 
-        val writtenOk = runCatching {
+        val writtenOk = try {
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 scaled.compress(Bitmap.CompressFormat.JPEG, qualityPercent.coerceIn(30, 95), out)
             } == true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("MediaCleaner", "JPEG compression write failed", t)
+            false
+        }
         scaled.recycle()
 
         if (!writtenOk) {
-            runCatching { context.contentResolver.delete(uri, null, null) }
+            try {
+                context.contentResolver.delete(uri, null, null)
+            } catch (t: Throwable) {
+                AppLog.w("MediaCleaner", "cleanup failed compressed URI", t)
+            }
             return@withContext null
         }
 
         values.clear()
         values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        runCatching { context.contentResolver.update(uri, values, null, null) }
+        try {
+            context.contentResolver.update(uri, values, null, null)
+        } catch (t: Throwable) {
+            AppLog.w("MediaCleaner", "finalize IS_PENDING failed", t)
+        }
 
         val compressedBytes = queryFileSize(uri)
         CompressionResult(

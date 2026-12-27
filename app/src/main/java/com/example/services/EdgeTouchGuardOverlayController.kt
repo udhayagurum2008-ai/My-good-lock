@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.os.PowerManager
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -16,15 +17,15 @@ import com.example.data.model.EdgeTouchGuardConfig
 import kotlin.math.roundToInt
 
 /**
- * Places ultra-thin touch-consuming bezel strips along left and/or right screen edges.
+ * Places ultra-thin touch-consuming bezel strips via [OverlayWindowManager].
  * Strictly non-focusable, suspended on screen off, landscape (optional), excluded apps,
- * or instantaneously upon Pause all.
+ * open Side Panel, or instantaneously upon Pause all.
  */
-class EdgeTouchGuardOverlayController(private val context: Context) {
-
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var leftStrip: View? = null
-    private var rightStrip: View? = null
+class EdgeTouchGuardOverlayController(
+    private val context: Context,
+    private val overlayManager: OverlayWindowManager,
+) {
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private var lastConfig: EdgeTouchGuardConfig? = null
     private var lastOverlayType: Int = -1
     private var lastScreenHeightPx: Int = -1
@@ -34,86 +35,106 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
         isPaused: Boolean,
         isScreenOn: Boolean,
         isExcludedApp: Boolean,
+        isSuppressedBySidePanel: Boolean = false,
         config: EdgeTouchGuardConfig,
         useAccessibilityOverlay: Boolean,
     ) {
-        val isLandscape = isDeviceLandscape()
-        val shouldShow = enabled && !isPaused && isScreenOn && !isExcludedApp &&
-            !(config.hideInLandscape && isLandscape) &&
-            (config.leftEnabled || config.rightEnabled)
+        overlayManager.runOnMain {
+            val isLandscape = isDeviceLandscape()
+            val screenInteractive = isScreenOn && powerManager.isInteractive
+            val shouldShow = enabled && !isPaused && screenInteractive && !isExcludedApp &&
+                !isSuppressedBySidePanel &&
+                !(config.hideInLandscape && isLandscape) &&
+                (config.leftEnabled || config.rightEnabled)
 
-        if (!shouldShow) {
-            removeAll()
-            return
-        }
+            if (!shouldShow) {
+                removeAllInternal()
+                return@runOnMain
+            }
 
-        val overlayType = if (useAccessibilityOverlay) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        }
+            val overlayType = if (useAccessibilityOverlay) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
 
-        val screenHeightPx = currentScreenHeightPx()
+            val screenHeightPx = overlayManager.currentScreenHeightPx(context.resources.displayMetrics.heightPixels)
 
-        if (lastConfig == config && lastOverlayType == overlayType && lastScreenHeightPx == screenHeightPx &&
-            (leftStrip != null || !config.leftEnabled) &&
-            (rightStrip != null || !config.rightEnabled)
-        ) {
-            return
-        }
+            if (lastConfig == config && lastOverlayType == overlayType && lastScreenHeightPx == screenHeightPx &&
+                (overlayManager.isAttached(TAG_LEFT) || !config.leftEnabled) &&
+                (overlayManager.isAttached(TAG_RIGHT) || !config.rightEnabled)
+            ) {
+                return@runOnMain
+            }
 
-        removeAll()
-        lastConfig = config
-        lastOverlayType = overlayType
-        lastScreenHeightPx = screenHeightPx
+            removeAllInternal()
+            lastConfig = config
+            lastOverlayType = overlayType
+            lastScreenHeightPx = screenHeightPx
 
-        val stripWidthPx = dp(config.stripWidthDp.coerceIn(4f, 28f))
-        val stripHeightPx = (screenHeightPx * config.heightPercent.coerceIn(0.25f, 1f)).roundToInt()
-        val centerYOffset = ((config.verticalPositionPercent.coerceIn(0.15f, 0.85f) - 0.5f) *
-            screenHeightPx).roundToInt()
+            val stripWidthPx = dp(config.stripWidthDp.coerceIn(4f, 28f))
+            val stripHeightPx = (screenHeightPx * config.heightPercent.coerceIn(0.25f, 1f)).roundToInt()
+            val centerYOffset = ((config.verticalPositionPercent.coerceIn(0.15f, 0.85f) - 0.5f) *
+                screenHeightPx).roundToInt()
 
-        if (config.leftEnabled) {
-            leftStrip = attachStrip(
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL,
-                widthPx = stripWidthPx,
-                heightPx = stripHeightPx,
-                yOffset = centerYOffset,
-                overlayType = overlayType,
-                showTint = config.showDebugTint,
-            )
-        }
-        if (config.rightEnabled) {
-            rightStrip = attachStrip(
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL,
-                widthPx = stripWidthPx,
-                heightPx = stripHeightPx,
-                yOffset = centerYOffset,
-                overlayType = overlayType,
-                showTint = config.showDebugTint,
-            )
+            if (config.leftEnabled) {
+                attachStrip(
+                    tag = TAG_LEFT,
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+                    widthPx = stripWidthPx,
+                    heightPx = stripHeightPx,
+                    yOffset = centerYOffset,
+                    overlayType = overlayType,
+                    showTint = config.showDebugTint,
+                )
+            }
+            if (config.rightEnabled) {
+                attachStrip(
+                    tag = TAG_RIGHT,
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL,
+                    widthPx = stripWidthPx,
+                    heightPx = stripHeightPx,
+                    yOffset = centerYOffset,
+                    overlayType = overlayType,
+                    showTint = config.showDebugTint,
+                )
+            }
         }
     }
 
     fun removeAll() {
-        leftStrip?.let { runCatching { windowManager.removeViewImmediate(it) } }
-        rightStrip?.let { runCatching { windowManager.removeViewImmediate(it) } }
-        leftStrip = null
-        rightStrip = null
+        overlayManager.runOnMain { removeAllInternal() }
+    }
+
+    private fun removeAllInternal() {
+        overlayManager.remove(TAG_LEFT)
+        overlayManager.remove(TAG_RIGHT)
         lastConfig = null
         lastOverlayType = -1
         lastScreenHeightPx = -1
     }
 
     private fun attachStrip(
+        tag: String,
         gravity: Int,
         widthPx: Int,
         heightPx: Int,
         yOffset: Int,
         overlayType: Int,
         showTint: Boolean,
-    ): View? {
+    ) {
         val view = object : View(context) {
-            override fun onTouchEvent(event: MotionEvent?): Boolean = true
+            override fun performClick(): Boolean {
+                super.performClick()
+                return true
+            }
+
+            override fun onTouchEvent(event: MotionEvent?): Boolean {
+                if (event?.actionMasked == MotionEvent.ACTION_UP) {
+                    performClick()
+                }
+                return true
+            }
         }.apply {
             background = if (showTint) {
                 GradientDrawable().apply {
@@ -138,19 +159,7 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
             this.y = yOffset
         }
 
-        val ok = runCatching {
-            windowManager.addView(view, params)
-            true
-        }.getOrDefault(false)
-        return if (ok) view else null
-    }
-
-    private fun currentScreenHeightPx(): Int {
-        return runCatching {
-            windowManager.currentWindowMetrics.bounds.height()
-        }.getOrElse {
-            context.resources.displayMetrics.heightPixels
-        }
+        overlayManager.add(tag, view, params)
     }
 
     private fun isDeviceLandscape(): Boolean {
@@ -164,4 +173,9 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
         value,
         context.resources.displayMetrics,
     ).roundToInt()
+
+    companion object {
+        const val TAG_LEFT = "edge_touch_guard_left"
+        const val TAG_RIGHT = "edge_touch_guard_right"
+    }
 }

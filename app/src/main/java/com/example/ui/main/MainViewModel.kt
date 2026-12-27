@@ -42,6 +42,7 @@ data class MainUiState(
     val deviceCapabilities: DeviceCapabilitySnapshot? = null,
     val accessibilityConnected: Boolean = false,
     val notificationListenerConnected: Boolean = false,
+    val faultLogs: List<com.example.data.local.ModuleFaultLogEntity> = emptyList(),
     val pendingPermissionPrompt: PendingPermissionPrompt? = null,
     val selectedPlannedModule: ModuleUiItem? = null,
     val showRestoreAllDialog: Boolean = false,
@@ -99,7 +100,8 @@ class MainViewModel(
         container.serviceRegistry.accessibilityConnected,
         container.serviceRegistry.notificationListenerConnected,
         deviceSnapshot,
-    ) { acc, nl, caps -> Triple(acc, nl, caps) }
+        container.database.moduleFaultLogDao().observeRecent(),
+    ) { acc, nl, caps, logs -> ServiceInfo(acc, nl, caps, logs) }
 
     val uiState: StateFlow<MainUiState> = combine(
         baseDataFlow,
@@ -117,9 +119,10 @@ class MainViewModel(
             followWallpaperAccent = base.followWallpaperAccent,
             permissions = container.permissionMonitor.buildStatusList(),
             savedSystemSettingsCount = base.savedSettingsCount,
-            deviceCapabilities = serviceInfo.third,
-            accessibilityConnected = serviceInfo.first,
-            notificationListenerConnected = serviceInfo.second,
+            deviceCapabilities = serviceInfo.caps,
+            accessibilityConnected = serviceInfo.acc,
+            notificationListenerConnected = serviceInfo.nl,
+            faultLogs = serviceInfo.logs,
             pendingPermissionPrompt = overlay.prompt,
             selectedPlannedModule = overlay.planned,
             showRestoreAllDialog = overlay.restoreDialog,
@@ -132,6 +135,13 @@ class MainViewModel(
             deviceCapabilities = deviceSnapshot.value,
         ),
     )
+
+    fun clearFaultLogs() {
+        viewModelScope.launch {
+            container.database.moduleFaultLogDao().clearAll()
+            _events.tryEmit("Local fault log cleared.")
+        }
+    }
 
     fun refreshSystemState() {
         container.permissionMonitor.refresh()
@@ -385,6 +395,13 @@ class MainViewModel(
         val prompt: PendingPermissionPrompt?,
         val planned: ModuleUiItem?,
         val restoreDialog: Boolean,
+    )
+
+    private data class ServiceInfo(
+        val acc: Boolean,
+        val nl: Boolean,
+        val caps: DeviceCapabilitySnapshot?,
+        val logs: List<com.example.data.local.ModuleFaultLogEntity>,
     )
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

@@ -67,20 +67,22 @@ class ActiveServiceRegistry {
      */
     fun pauseAndClearAll() {
         _isPaused.value = true
-        overlayCleanups.values.forEach { cleanup ->
+        overlayCleanups.forEach { (id, cleanup) ->
             try {
                 cleanup()
-            } catch (_: Throwable) {
-                // Guard against IllegalArgumentException if view already detached.
+            } catch (t: Throwable) {
+                AppLog.w("ActiveServiceRegistry", "cleanup($id) failed", t)
             }
         }
         try {
             accessibilityRef?.get()?.onGlobalPauseChanged(paused = true)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AppLog.w("ActiveServiceRegistry", "accessibility pause notify failed", t)
         }
         try {
             notificationListenerRef?.get()?.onGlobalPauseChanged(paused = true)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AppLog.w("ActiveServiceRegistry", "notificationListener pause notify failed", t)
         }
     }
 
@@ -88,11 +90,13 @@ class ActiveServiceRegistry {
         _isPaused.value = false
         try {
             accessibilityRef?.get()?.onGlobalPauseChanged(paused = false)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AppLog.w("ActiveServiceRegistry", "accessibility resume notify failed", t)
         }
         try {
             notificationListenerRef?.get()?.onGlobalPauseChanged(paused = false)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AppLog.w("ActiveServiceRegistry", "notificationListener resume notify failed", t)
         }
     }
 

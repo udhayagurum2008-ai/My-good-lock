@@ -207,7 +207,7 @@ fun PhoneLogScreen(
                         ) {
                             Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Phone log never stores message text. 'Likely cause' is a probabilistic best-effort guess based on events in the 3 seconds before screen wake.",
+                                text = "Phone log never stores message text. 'Likely cause' is a probabilistic best-effort guess based on events in the 3.5 seconds before screen wake.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

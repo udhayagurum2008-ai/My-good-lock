@@ -9,7 +9,7 @@ import org.junit.Test
 class WakeAttributionEngineTest {
 
     @Test
-    fun `attributes recent notification within 3 second window probabilistically`() {
+    fun `attributes recent notification within 3_5 second window probabilistically`() {
         val now = 10_000L
         val events = listOf(
             PhoneLogEventEntity(
@@ -17,14 +17,14 @@ class WakeAttributionEngineTest {
                 summary = "Notification from WhatsApp",
                 packageName = "com.whatsapp",
                 appLabel = "WhatsApp",
-                timestamp = 8_200L,
+                timestamp = 6_600L, // 3.4s earlier -> inside 3.5s window
             ),
         )
         assertEquals("Likely: WhatsApp notification", WakeAttributionEngine.attributeWake(now, events))
     }
 
     @Test
-    fun `ignores events older than 3 second window and reports unknown manual wake`() {
+    fun `ignores events older than 3_5 second window and reports unknown manual wake`() {
         val now = 10_000L
         val events = listOf(
             PhoneLogEventEntity(
@@ -32,7 +32,7 @@ class WakeAttributionEngineTest {
                 summary = "Old notification",
                 packageName = "com.whatsapp",
                 appLabel = "WhatsApp",
-                timestamp = 6_900L, // 3.1s earlier -> outside 3s window
+                timestamp = 6_400L, // 3.6s earlier -> outside 3.5s window
             ),
         )
         assertEquals("Unknown / Manual wake", WakeAttributionEngine.attributeWake(now, events))

@@ -21,8 +21,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Executes phone actions safely from edge gestures or the Side Panel.
- * Uses Android 16/17 compliant BAL ActivityOptions (MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
- * and guards every call against missing hardware or restricted permissions.
+ * Uses makeMainSelectorActivity for Calculator, prefers the active AccessibilityService
+ * context for overlay-triggered launches, and applies Android 16/17 compliant BAL options.
  */
 class SystemActionExecutor(
     private val context: Context,
@@ -41,13 +41,16 @@ class SystemActionExecutor(
     private var torchEnabled: Boolean = false
 
     private val torchCameraId: String? by lazy {
-        runCatching {
+        try {
             cameraManager?.cameraIdList?.firstOrNull { id ->
                 val chars = cameraManager.getCameraCharacteristics(id)
                 chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
                     chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
             }
-        }.getOrNull()
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "Failed probing flash camera", t)
+            null
+        }
     }
 
     private var callbackRegistered = false
@@ -63,11 +66,13 @@ class SystemActionExecutor(
     private fun ensureTorchCallback() {
         if (callbackRegistered) return
         val id = torchCameraId ?: return
-        runCatching {
+        if (id.isEmpty()) return
+        try {
             cameraManager?.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
             callbackRegistered = true
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "registerTorchCallback failed", t)
         }
-        if (id.isEmpty()) return
     }
 
     fun execute(
@@ -111,7 +116,12 @@ class SystemActionExecutor(
             QuickActionType.VOLUME_DOWN -> adjustVolume(AudioManager.ADJUST_LOWER)
             QuickActionType.VOLUME_PANEL -> {
                 val handled = onOpenCustomVolumePanel?.invoke() == true
-                if (handled) true else adjustVolume(AudioManager.ADJUST_SAME)
+                if (handled) {
+                    true
+                } else {
+                    onFeedback?.invoke("Allow Accessibility or Draw over other apps to open Volume Panel.")
+                    adjustVolume(AudioManager.ADJUST_SAME)
+                }
             }
             QuickActionType.OPEN_APP -> launchApp(targetPackage, onFeedback)
             QuickActionType.OPEN_MY_GOOD_LOCK -> {
@@ -139,7 +149,12 @@ class SystemActionExecutor(
             onFeedback?.invoke("Turn on Accessibility service in Permission Center.")
             return false
         }
-        return runCatching { service.performGlobalAction(globalAction) }.getOrDefault(false)
+        return try {
+            service.performGlobalAction(globalAction)
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "performGlobalAction($globalAction) failed", t)
+            false
+        }
     }
 
     private fun toggleTorch(onFeedback: ((String) -> Unit)?): Boolean {
@@ -150,34 +165,47 @@ class SystemActionExecutor(
             onFeedback?.invoke("Not supported on this phone (no back flash found).")
             return false
         }
-        return runCatching {
+        return try {
             val next = !torchEnabled
             mgr.setTorchMode(id, next)
             torchEnabled = next
             true
-        }.getOrElse {
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "setTorchMode failed", t)
             onFeedback?.invoke("Torch is busy or not available right now.")
             false
         }
     }
 
     private fun adjustVolume(direction: Int): Boolean {
-        return runCatching {
+        return try {
             audioManager?.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
                 direction,
                 AudioManager.FLAG_SHOW_UI,
             )
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "adjustStreamVolume failed", t)
+            false
+        }
     }
 
     private fun launchCalculator(onFeedback: ((String) -> Unit)?): Boolean {
-        val calcIntent = Intent(Intent.ACTION_MAIN).apply {
+        val selectorIntent = Intent.makeMainSelectorActivity(
+            Intent.ACTION_MAIN,
+            Intent.CATEGORY_APP_CALCULATOR,
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (startActivityCompliant(selectorIntent)) return true
+
+        val categoryIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_APP_CALCULATOR)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (startActivityCompliant(calcIntent)) return true
+        if (startActivityCompliant(categoryIntent)) return true
+
         val fallbackPkgs = listOf("com.sec.android.app.popupcalculator", "com.google.android.calculator")
         for (pkg in fallbackPkgs) {
             if (launchApp(pkg, onFeedback = null)) return true
@@ -191,7 +219,7 @@ class SystemActionExecutor(
             onFeedback?.invoke("No app chosen for this shortcut.")
             return false
         }
-        return runCatching {
+        return try {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName)
             if (intent == null) {
                 onFeedback?.invoke("App is no longer installed.")
@@ -199,23 +227,34 @@ class SystemActionExecutor(
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivityCompliant(intent)
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "launchApp($packageName) failed", t)
+            onFeedback?.invoke("Could not launch app.")
+            false
+        }
     }
 
     fun startActivityCompliant(intent: Intent): Boolean {
-        return runCatching {
+        val launchContext: Context = serviceRegistry.currentAccessibilityService() ?: context
+        val safeIntent = Intent(intent).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
             val optionsBundle = buildBalOptionsBundle()
             if (optionsBundle != null) {
-                context.startActivity(intent, optionsBundle)
+                launchContext.startActivity(safeIntent, optionsBundle)
             } else {
-                context.startActivity(intent)
+                launchContext.startActivity(safeIntent)
             }
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "startActivityCompliant failed for ${intent.action}/${intent.`package`}", t)
+            false
+        }
     }
 
     fun buildBalOptionsBundle(): Bundle? {
-        return runCatching {
+        return try {
             if (Build.VERSION.SDK_INT >= 36) {
                 ActivityOptions.makeBasic()
                     .setPendingIntentBackgroundActivityStartMode(
@@ -225,12 +264,19 @@ class SystemActionExecutor(
             } else {
                 null
             }
-        }.getOrNull()
+        } catch (t: Throwable) {
+            AppLog.w("SystemActionExecutor", "buildBalOptionsBundle failed", t)
+            null
+        }
     }
 
     fun release() {
         if (callbackRegistered) {
-            runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
+            try {
+                cameraManager?.unregisterTorchCallback(torchCallback)
+            } catch (t: Throwable) {
+                AppLog.w("SystemActionExecutor", "unregisterTorchCallback failed", t)
+            }
             callbackRegistered = false
         }
         executorScope.cancel()

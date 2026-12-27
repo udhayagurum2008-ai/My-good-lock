@@ -16,22 +16,23 @@ import android.util.TypedValue
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
+import com.example.core.AppLog
 import com.example.core.MotionUtils
 import com.example.data.model.EdgeGlowConfig
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Draws a non-focusable, non-touchable animated gradient perimeter glow around screen edges.
+ * Draws a non-focusable, non-touchable animated gradient perimeter glow via [OverlayWindowManager].
  * Strictly screen-on only (PowerManager.isInteractive == true), never wakes the screen,
- * honors ANIMATOR_DURATION_SCALE == 0f, and tears down immediately on Pause all / screen off.
+ * honors ANIMATOR_DURATION_SCALE == 0f, and tears down cleanly on Pause all / screen off.
  */
-class EdgeGlowOverlayController(private val context: Context) {
-
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+class EdgeGlowOverlayController(
+    private val context: Context,
+    private val overlayManager: OverlayWindowManager,
+) {
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
-    private var glowView: EdgeGlowView? = null
     private var animator: ValueAnimator? = null
     private var reduceMotionDismissRunnable: Runnable? = null
 
@@ -43,97 +44,102 @@ class EdgeGlowOverlayController(private val context: Context) {
     ) {
         if (!ignoreScreenCheckForPreview && !powerManager.isInteractive) return
 
-        removeGlow()
+        overlayManager.runOnMain {
+            removeGlowInternal()
 
-        val strokePx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            config.thicknessDp.coerceIn(3f, 14f),
-            context.resources.displayMetrics,
-        )
-        val cornerPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            30f,
-            context.resources.displayMetrics,
-        )
+            val strokePx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                config.thicknessDp.coerceIn(3f, 14f),
+                context.resources.displayMetrics,
+            )
+            val cornerPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                30f,
+                context.resources.displayMetrics,
+            )
 
-        val secondaryColor = blendTowardsIndigo(colorInt)
-        val view = EdgeGlowView(
-            context = context,
-            baseColor = colorInt,
-            secondaryColor = secondaryColor,
-            strokePx = strokePx,
-            cornerPx = cornerPx,
-        )
+            val secondaryColor = blendTowardsIndigo(colorInt)
+            val view = EdgeGlowView(
+                context = context,
+                baseColor = colorInt,
+                secondaryColor = secondaryColor,
+                strokePx = strokePx,
+                cornerPx = cornerPx,
+            )
 
-        val overlayType = if (useAccessibilityOverlay) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        }
+            val overlayType = if (useAccessibilityOverlay) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        )
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            )
 
-        val added = runCatching {
-            windowManager.addView(view, params)
-            true
-        }.getOrDefault(false)
-        if (!added) return
-        glowView = view
+            if (!overlayManager.add(TAG_GLOW, view, params)) return@runOnMain
 
-        if (MotionUtils.shouldReduceMotion(context)) {
-            view.glowAlpha = 0.85f
-            view.invalidate()
-            val runnable = Runnable { removeGlow() }
-            reduceMotionDismissRunnable = runnable
-            view.postDelayed(runnable, 1_100L)
-            return
-        }
+            if (MotionUtils.shouldReduceMotion(context)) {
+                view.glowAlpha = 0.85f
+                view.invalidate()
+                val runnable = Runnable { removeGlow() }
+                reduceMotionDismissRunnable = runnable
+                view.postDelayed(runnable, 1_100L)
+                return@runOnMain
+            }
 
-        val activeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = config.speed.durationMs
-            interpolator = LinearInterpolator()
-            addUpdateListener { anim ->
-                val progress = anim.animatedValue as Float
-                val envelope = sin(progress * Math.PI).toFloat().coerceIn(0f, 1f)
-                val pulse = (0.45f + 0.55f * kotlin.math.abs(sin(progress * Math.PI * 2.0)).toFloat())
-                glowView?.let { gv ->
+            val activeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = config.speed.durationMs
+                interpolator = LinearInterpolator()
+                addUpdateListener { anim ->
+                    val progress = anim.animatedValue as Float
+                    val envelope = sin(progress * Math.PI).toFloat().coerceIn(0f, 1f)
+                    val pulse = (0.45f + 0.55f * kotlin.math.abs(sin(progress * Math.PI * 2.0)).toFloat())
+                    val gv = overlayManager.currentView(TAG_GLOW) as? EdgeGlowView ?: return@addUpdateListener
                     gv.glowAlpha = (envelope * pulse).coerceIn(0f, 1f)
                     gv.rotationDegrees = progress * 360f
                     gv.invalidate()
                 }
-            }
-            addListener(
-                object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (animator === animation) {
-                            removeGlow()
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (animator === animation) {
+                                removeGlowInternal()
+                            }
                         }
-                    }
-                },
-            )
-            start()
+                    },
+                )
+                start()
+            }
+            animator = activeAnim
         }
-        animator = activeAnim
     }
 
     fun removeGlow() {
+        overlayManager.runOnMain { removeGlowInternal() }
+    }
+
+    private fun removeGlowInternal() {
         val prevAnim = animator
         animator = null
-        runCatching { prevAnim?.cancel() }
-        val view = glowView ?: return
-        reduceMotionDismissRunnable?.let { view.removeCallbacks(it) }
+        try {
+            prevAnim?.cancel()
+        } catch (t: Throwable) {
+            AppLog.w("EdgeGlow", "cancel animator failed", t)
+        }
+        val view = overlayManager.currentView(TAG_GLOW)
+        if (view != null) {
+            reduceMotionDismissRunnable?.let { view.removeCallbacks(it) }
+        }
         reduceMotionDismissRunnable = null
-        runCatching { windowManager.removeViewImmediate(view) }
-        glowView = null
+        overlayManager.remove(TAG_GLOW)
     }
 
     private fun blendTowardsIndigo(colorInt: Int): Int {
@@ -200,5 +206,9 @@ class EdgeGlowOverlayController(private val context: Context) {
             innerPaint.alpha = (glowAlpha * 245).roundToInt().coerceIn(0, 255)
             canvas.drawRoundRect(rect, cornerPx, cornerPx, innerPaint)
         }
+    }
+
+    companion object {
+        const val TAG_GLOW = "edge_glow_perimeter"
     }
 }

@@ -55,6 +55,6 @@ class NotificationDeduplicator(
     }
 
     companion object {
-        const val DEFAULT_WINDOW_MS = 2_500L
+        const val DEFAULT_WINDOW_MS = 3_000L
     }
 }

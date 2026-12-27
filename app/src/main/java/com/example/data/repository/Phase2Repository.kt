@@ -221,7 +221,8 @@ class Phase2Repository(
             }
             if (count == 0L) null
             else Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase2Repo", "extractDominantColor failed for app icon", t)
             null
         } finally {
             scaled?.recycle()

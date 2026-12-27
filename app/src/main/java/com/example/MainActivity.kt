@@ -331,6 +331,7 @@ private fun MyGoodLockRoot(
                             state = state,
                             onToggleFollowWallpaperAccent = viewModel::setFollowWallpaperAccent,
                             onOpenRestoreAll = viewModel::openRestoreAllDialog,
+                            onClearFaultLogs = viewModel::clearFaultLogs,
                         )
                     }
                     composable(ROUTE_EDGE_GESTURES) {

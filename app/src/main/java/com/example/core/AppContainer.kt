@@ -1,6 +1,7 @@
 package com.example.core
 
 import android.content.Context
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import com.example.data.local.AppDatabase
@@ -14,11 +15,13 @@ import com.example.data.repository.Phase2Repository
 import com.example.data.repository.Phase3Repository
 import com.example.services.EdgeGlowOverlayController
 import com.example.services.EdgeTouchGuardOverlayController
+import com.example.services.OverlayWindowManager
 import com.example.services.ScreenshotPreviewOverlayController
 import com.example.services.VolumePanelOverlayController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -47,6 +50,15 @@ class AppContainer(context: Context) {
         PermissionMonitor(appContext, deviceCapabilities)
     }
     val serviceRegistry: ActiveServiceRegistry by lazy { ActiveServiceRegistry() }
+    val appOverlayManager: OverlayWindowManager by lazy {
+        OverlayWindowManager(
+            context = appContext,
+            accessibilityServiceProvider = { serviceRegistry.currentAccessibilityService() },
+            onWindowError = { tag, err ->
+                AppLog.w("AppOverlay", "Window error on $tag", err)
+            },
+        )
+    }
     val appIconCache: AppIconCache by lazy { AppIconCache(appContext, maxEntries = 48) }
     val safetyNotificationHelper: SafetyNotificationHelper by lazy {
         SafetyNotificationHelper(appContext)
@@ -63,7 +75,6 @@ class AppContainer(context: Context) {
                     ),
                 )
                 moduleRepository.recordModuleError(moduleId, "$errorType: $message")
-                // Keep log table bounded (30 days)
                 val cutoff = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
                 database.moduleFaultLogDao().pruneOlderThan(cutoff)
             },
@@ -78,7 +89,7 @@ class AppContainer(context: Context) {
         )
     }
     val edgeGlowOverlayController: EdgeGlowOverlayController by lazy {
-        EdgeGlowOverlayController(appContext).also { controller ->
+        EdgeGlowOverlayController(appContext, appOverlayManager).also { controller ->
             serviceRegistry.registerOverlayCleanup("edge_glow") { controller.removeGlow() }
         }
     }
@@ -93,16 +104,21 @@ class AppContainer(context: Context) {
     val volumePanelOverlayController: VolumePanelOverlayController by lazy {
         VolumePanelOverlayController(
             context = appContext,
+            overlayManager = appOverlayManager,
             phase3Repository = phase3Repository,
             onFeedback = { msg ->
-                runCatching { Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show() }
+                try {
+                    Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
+                } catch (t: Throwable) {
+                    AppLog.w("VolumePanel", "Toast failed: $msg", t)
+                }
             },
         ).also { controller ->
             serviceRegistry.registerOverlayCleanup("volume_panel") { controller.hide() }
         }
     }
     val edgeTouchGuardOverlayController: EdgeTouchGuardOverlayController by lazy {
-        EdgeTouchGuardOverlayController(appContext).also { controller ->
+        EdgeTouchGuardOverlayController(appContext, appOverlayManager).also { controller ->
             serviceRegistry.registerOverlayCleanup("edge_touch_guard") { controller.removeAll() }
         }
     }
@@ -126,6 +142,7 @@ class AppContainer(context: Context) {
     val screenshotPreviewOverlayController: ScreenshotPreviewOverlayController by lazy {
         ScreenshotPreviewOverlayController(
             context = appContext,
+            overlayManager = appOverlayManager,
             screenshotHelper = screenshotHelper,
             actionExecutor = systemActionExecutor,
         ).also { controller ->
@@ -188,52 +205,80 @@ class AppContainer(context: Context) {
 
     /**
      * Begins lightweight reactive caching of volume-panel readiness & pause state
-     * so overlay triggers never call runBlocking on the main thread.
+     * so overlay triggers never call runBlocking on the main thread, and keeps standalone
+     * Edge Touch Guard synced when Accessibility is off but SYSTEM_ALERT_WINDOW is granted.
      */
     fun warmUpStateObservers() {
         appScope.launch {
-            runCatching {
-                preferencesRepository.preferences.collect { prefs ->
+            try {
+                combine(
+                    preferencesRepository.preferences,
+                    database.moduleStateDao().observeAll(),
+                ) { prefs, states -> prefs to states }.collect { (prefs, states) ->
                     cachedPaused = prefs.isPaused
                     cachedVolumeConfig = prefs.volumePanelConfig
-                }
-            }
-        }
-        appScope.launch {
-            runCatching {
-                database.moduleStateDao().observeAll().collect { states ->
                     cachedVolumeEnabled = states.firstOrNull {
                         it.moduleId == ModuleCatalog.ID_VOLUME_PANEL
                     }?.enabled == true
+
+                    // Standalone fallback for Edge Touch Guard when Accessibility isn't connected.
+                    val guardEnabled = states.firstOrNull {
+                        it.moduleId == ModuleCatalog.ID_EDGE_TOUCH_GUARD
+                    }?.enabled == true
+                    if (serviceRegistry.currentAccessibilityService() == null) {
+                        val pm = appContext.getSystemService(PowerManager::class.java)
+                        val isScreenOn = pm?.isInteractive == true
+                        val overlayGranted = try {
+                            Settings.canDrawOverlays(appContext)
+                        } catch (t: Throwable) {
+                            AppLog.w("AppContainer", "canDrawOverlays check failed", t)
+                            false
+                        }
+                        if (overlayGranted) {
+                            edgeTouchGuardOverlayController.updateState(
+                                enabled = guardEnabled,
+                                isPaused = prefs.isPaused,
+                                isScreenOn = isScreenOn,
+                                isExcludedApp = false,
+                                config = prefs.edgeTouchGuardConfig,
+                                useAccessibilityOverlay = false,
+                            )
+                        } else {
+                            edgeTouchGuardOverlayController.removeAll()
+                        }
+                    }
                 }
+            } catch (t: Throwable) {
+                AppLog.e("AppContainer", "State observer failed", t)
             }
         }
         appScope.launch {
-            runCatching { pauseAllManager.syncFromStore() }
+            try {
+                pauseAllManager.syncFromStore()
+            } catch (t: Throwable) {
+                AppLog.e("AppContainer", "syncFromStore failed", t)
+            }
         }
     }
 
     private fun openCustomVolumePanelIfReady(): Boolean {
         val accAttached = serviceRegistry.currentAccessibilityService() != null
-        val overlayGranted = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
-        if (!accAttached && !overlayGranted) return false
-        if (cachedPaused || !cachedVolumeEnabled) {
-            // Double-check asynchronously only if cache might be cold
-            appScope.launch {
-                val prefs = preferencesRepository.preferences.first()
-                val mod = database.moduleStateDao().getById(ModuleCatalog.ID_VOLUME_PANEL)
-                cachedPaused = prefs.isPaused
-                cachedVolumeConfig = prefs.volumePanelConfig
-                cachedVolumeEnabled = mod?.enabled == true
-                if (!prefs.isPaused && mod?.enabled == true) {
-                    volumePanelOverlayController.show(
-                        config = prefs.volumePanelConfig,
-                        useAccessibilityOverlay = accAttached,
-                    )
-                }
-            }
+        val overlayGranted = try {
+            Settings.canDrawOverlays(appContext)
+        } catch (t: Throwable) {
+            AppLog.w("AppContainer", "canDrawOverlays failed", t)
+            false
+        }
+        if (!accAttached && !overlayGranted) {
+            AppLog.w("AppContainer", "openCustomVolumePanelIfReady denied: no overlay permission")
             return false
         }
+        if (cachedPaused) {
+            AppLog.d("AppContainer", "openCustomVolumePanelIfReady skipped: paused")
+            return false
+        }
+        // Allow explicit launch from Side Panel / Edge Gestures whenever overlay capability exists
+        // and not globally paused (even if the user didn't separately flip the Volume Panel toggle).
         volumePanelOverlayController.show(
             config = cachedVolumeConfig,
             useAccessibilityOverlay = accAttached,

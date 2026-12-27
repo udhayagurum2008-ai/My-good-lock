@@ -37,19 +37,35 @@ class Phase3Repository(
 
     fun readLiveAudioLevels(): LiveAudioLevels {
         val am = audioManager ?: return LiveAudioLevels()
-        return runCatching {
+        return try {
             LiveAudioLevels(
                 media = am.getStreamVolume(AudioManager.STREAM_MUSIC),
+                mediaMin = safeStreamMin(am, AudioManager.STREAM_MUSIC),
                 mediaMax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
                 ring = am.getStreamVolume(AudioManager.STREAM_RING),
+                ringMin = safeStreamMin(am, AudioManager.STREAM_RING),
                 ringMax = am.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1),
                 notification = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION),
+                notificationMin = safeStreamMin(am, AudioManager.STREAM_NOTIFICATION),
                 notificationMax = am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION).coerceAtLeast(1),
                 alarm = am.getStreamVolume(AudioManager.STREAM_ALARM),
+                alarmMin = safeStreamMin(am, AudioManager.STREAM_ALARM),
                 alarmMax = am.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1),
                 ringerMode = am.ringerMode,
             )
-        }.getOrDefault(LiveAudioLevels())
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "readLiveAudioLevels failed", t)
+            LiveAudioLevels()
+        }
+    }
+
+    private fun safeStreamMin(am: AudioManager, streamType: Int): Int {
+        return try {
+            am.getStreamMinVolume(streamType).coerceAtLeast(0)
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "getStreamMinVolume($streamType) unavailable", t)
+            0
+        }
     }
 
     /**
@@ -59,25 +75,43 @@ class Phase3Repository(
      */
     fun setStreamVolume(streamType: Int, value: Int): Boolean {
         val am = audioManager ?: return false
-        val max = runCatching { am.getStreamMaxVolume(streamType) }.getOrDefault(15)
-        val clamped = value.coerceIn(0, max)
+        val min = safeStreamMin(am, streamType)
+        val max = try {
+            am.getStreamMaxVolume(streamType).coerceAtLeast(min)
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "getStreamMaxVolume($streamType) failed", t)
+            15
+        }
+        val clamped = value.coerceIn(min, max)
         val isDndProtectedStream = streamType == AudioManager.STREAM_RING ||
             streamType == AudioManager.STREAM_NOTIFICATION
         if (isDndProtectedStream && !isDndGranted()) {
-            val currentRinger = runCatching { am.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+            val currentRinger = try {
+                am.ringerMode
+            } catch (t: Throwable) {
+                com.example.core.AppLog.w("Phase3Repo", "read ringerMode failed", t)
+                AudioManager.RINGER_MODE_NORMAL
+            }
             if (clamped == 0 || currentRinger == AudioManager.RINGER_MODE_SILENT) {
                 return false
             }
         }
-        return runCatching {
+        return try {
             am.setStreamVolume(streamType, clamped, 0)
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "setStreamVolume($streamType, $clamped) failed", t)
+            false
+        }
     }
 
     fun isDndGranted(): Boolean {
-        return runCatching { notificationManager?.isNotificationPolicyAccessGranted == true }
-            .getOrDefault(false)
+        return try {
+            notificationManager?.isNotificationPolicyAccessGranted == true
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "isDndGranted failed", t)
+            false
+        }
     }
 
     fun setRingerModeSafe(mode: Int): Boolean {
@@ -85,10 +119,13 @@ class Phase3Repository(
         if (mode == AudioManager.RINGER_MODE_SILENT && !isDndGranted()) {
             return false
         }
-        return runCatching {
+        return try {
             am.ringerMode = mode
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "setRingerModeSafe($mode) failed", t)
+            false
+        }
     }
 
     suspend fun ensureDefaultProfilesIfEmpty() {
@@ -164,12 +201,20 @@ class Phase3Repository(
         val targetRinger = profile.ringerMode
         if (targetRinger == AudioManager.RINGER_MODE_SILENT && !dndGranted) {
             silentSkipped = true
-            runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+            try {
+                am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+            } catch (t: Throwable) {
+                com.example.core.AppLog.w("Phase3Repo", "applySoundMode fallback to VIBRATE failed", t)
+            }
         } else {
-            runCatching { am.ringerMode = targetRinger }
+            try {
+                am.ringerMode = targetRinger
+            } catch (t: Throwable) {
+                com.example.core.AppLog.w("Phase3Repo", "applySoundMode ringerMode=$targetRinger failed", t)
+            }
         }
 
-        runCatching {
+        try {
             setStreamPercent(am, AudioManager.STREAM_MUSIC, profile.mediaPercent)
             setStreamPercent(am, AudioManager.STREAM_ALARM, profile.alarmPercent)
             if (dndGranted || (targetRinger == AudioManager.RINGER_MODE_NORMAL &&
@@ -180,7 +225,8 @@ class Phase3Repository(
             } else if (!dndGranted && (profile.ringPercent == 0 || profile.notificationPercent == 0)) {
                 silentSkipped = true
             }
-        }.onFailure { err ->
+        } catch (err: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "applySoundMode stream update failed", err)
             return SoundModeApplyResult.Error(err.message ?: "Could not update volume levels.")
         }
 
@@ -194,38 +240,44 @@ class Phase3Repository(
         val snap = soundSnapshotDao.getSnapshot() ?: return false
         val am = audioManager ?: return false
         val dndGranted = isDndGranted()
-        runCatching {
+        try {
             if (snap.ringerMode != AudioManager.RINGER_MODE_SILENT || dndGranted) {
                 am.ringerMode = snap.ringerMode
             } else {
                 am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
             }
+            val musicMin = safeStreamMin(am, AudioManager.STREAM_MUSIC)
             am.setStreamVolume(
                 AudioManager.STREAM_MUSIC,
-                snap.mediaVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)),
+                snap.mediaVolume.coerceIn(musicMin, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(musicMin)),
                 0,
             )
+            val alarmMin = safeStreamMin(am, AudioManager.STREAM_ALARM)
             am.setStreamVolume(
                 AudioManager.STREAM_ALARM,
-                snap.alarmVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_ALARM)),
+                snap.alarmVolume.coerceIn(alarmMin, am.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(alarmMin)),
                 0,
             )
             if (dndGranted || snap.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
                 if (snap.ringVolume > 0 || dndGranted) {
+                    val ringMin = safeStreamMin(am, AudioManager.STREAM_RING)
                     am.setStreamVolume(
                         AudioManager.STREAM_RING,
-                        snap.ringVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_RING)),
+                        snap.ringVolume.coerceIn(ringMin, am.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(ringMin)),
                         0,
                     )
                 }
                 if (snap.notificationVolume > 0 || dndGranted) {
+                    val notifMin = safeStreamMin(am, AudioManager.STREAM_NOTIFICATION)
                     am.setStreamVolume(
                         AudioManager.STREAM_NOTIFICATION,
-                        snap.notificationVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION)),
+                        snap.notificationVolume.coerceIn(notifMin, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION).coerceAtLeast(notifMin)),
                         0,
                     )
                 }
             }
+        } catch (t: Throwable) {
+            com.example.core.AppLog.w("Phase3Repo", "revertSnapshotIfPresent failed", t)
         }
         soundSnapshotDao.clear()
         return true
@@ -244,8 +296,9 @@ class Phase3Repository(
     }
 
     private fun setStreamPercent(am: AudioManager, streamType: Int, percent: Int) {
-        val max = am.getStreamMaxVolume(streamType)
-        val target = ((max * percent.coerceIn(0, 100)) / 100f).roundToInt().coerceIn(0, max)
+        val min = safeStreamMin(am, streamType)
+        val max = am.getStreamMaxVolume(streamType).coerceAtLeast(min)
+        val target = ((max * percent.coerceIn(0, 100)) / 100f).roundToInt().coerceIn(min, max)
         am.setStreamVolume(streamType, target, 0)
     }
 

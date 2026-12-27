@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -25,20 +26,17 @@ import com.example.core.SystemActionExecutor
 import com.example.data.model.SavedScreenshot
 
 /**
- * 5-second translucent Dark Utility Studio floating preview card shown after taking
- * a screenshot via AccessibilityService.takeScreenshot.
- * Provides working Share (FileProvider), Crop (in-app editor), and Delete (MediaStore.createDeleteRequest).
- * Immediately detached on Pause all, screen off, or after timeout, recycling its thumbnail bitmap.
+ * 5-second translucent Dark Utility Studio floating preview card routed via [OverlayWindowManager].
+ * Auto-dismiss timer pauses while the user interacts and resets on release.
+ * Recycles thumbnail bitmap cleanly on hide.
  */
 class ScreenshotPreviewOverlayController(
     private val context: Context,
+    private val overlayManager: OverlayWindowManager,
     private val screenshotHelper: ScreenshotHelper,
     private val actionExecutor: SystemActionExecutor,
 ) {
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
-
-    private var previewView: View? = null
     private var previewBitmap: Bitmap? = null
     private val dismissRunnable = Runnable { hide() }
 
@@ -47,63 +45,60 @@ class ScreenshotPreviewOverlayController(
         thumbnail: Bitmap?,
         useAccessibilityOverlay: Boolean,
     ) {
-        hide()
+        overlayManager.runOnMain {
+            hideInternal()
 
-        val root = buildPreviewCard(saved, thumbnail)
-        val overlayType = if (useAccessibilityOverlay) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            val root = buildPreviewCard(saved, thumbnail)
+            val overlayType = if (useAccessibilityOverlay) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
+
+            val params = WindowManager.LayoutParams(
+                dp(264),
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.START
+                x = dp(16)
+                y = dp(72)
+            }
+
+            val added = overlayManager.add(TAG_PREVIEW, root, params)
+            if (!added) {
+                if (thumbnail != null && !thumbnail.isRecycled) thumbnail.recycle()
+                return@runOnMain
+            }
+
+            previewBitmap = thumbnail
+
+            if (!MotionUtils.shouldReduceMotion(context)) {
+                root.alpha = 0f
+                root.translationY = dp(24).toFloat()
+                root.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(220L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+
+            resetAutoDismiss()
         }
-
-        val params = WindowManager.LayoutParams(
-            dp(260),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            x = dp(16)
-            y = dp(72)
-        }
-
-        val added = runCatching {
-            windowManager.addView(root, params)
-            true
-        }.getOrDefault(false)
-        if (!added) {
-            if (thumbnail != null && !thumbnail.isRecycled) thumbnail.recycle()
-            return
-        }
-
-        previewView = root
-        previewBitmap = thumbnail
-
-        if (!MotionUtils.shouldReduceMotion(context)) {
-            root.alpha = 0f
-            root.translationY = dp(24).toFloat()
-            root.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(220L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        }
-
-        handler.postDelayed(dismissRunnable, AUTO_DISMISS_MS)
     }
 
     fun hide() {
+        overlayManager.runOnMain { hideInternal() }
+    }
+
+    private fun hideInternal() {
         handler.removeCallbacks(dismissRunnable)
-        val view = previewView
-        if (view != null) {
-            runCatching { view.animate().cancel() }
-            runCatching { windowManager.removeViewImmediate(view) }
-            previewView = null
-        }
+        overlayManager.remove(TAG_PREVIEW)
         val bmp = previewBitmap
         if (bmp != null) {
             if (!bmp.isRecycled) bmp.recycle()
@@ -111,8 +106,25 @@ class ScreenshotPreviewOverlayController(
         }
     }
 
+    private fun pauseAutoDismiss() {
+        handler.removeCallbacks(dismissRunnable)
+    }
+
+    private fun resetAutoDismiss() {
+        handler.removeCallbacks(dismissRunnable)
+        handler.postDelayed(dismissRunnable, AUTO_DISMISS_MS)
+    }
+
     private fun buildPreviewCard(saved: SavedScreenshot, thumbnail: Bitmap?): View {
-        val card = LinearLayout(context).apply {
+        val card = object : LinearLayout(context) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> pauseAutoDismiss()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> resetAutoDismiss()
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             val pad = dp(12)
             setPadding(pad, pad, pad, pad)
@@ -169,6 +181,7 @@ class ScreenshotPreviewOverlayController(
 
         val closeBtn = TextView(context).apply {
             text = "×"
+            contentDescription = "Dismiss screenshot preview"
             setTextColor(Color.parseColor("#9CA3AF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             gravity = Gravity.CENTER
@@ -258,6 +271,7 @@ class ScreenshotPreviewOverlayController(
     ).toInt()
 
     companion object {
+        const val TAG_PREVIEW = "screenshot_preview_card"
         const val AUTO_DISMISS_MS = 5_000L
     }
 }

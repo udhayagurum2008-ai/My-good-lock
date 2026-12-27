@@ -9,7 +9,7 @@ import com.example.data.model.PhoneLogEventTypes
  * Always phrased probabilistically, never claiming certainty.
  */
 object WakeAttributionEngine {
-    const val DEFAULT_LOOKBACK_MS = 3_000L
+    const val DEFAULT_LOOKBACK_MS = 3_500L
 
     fun attributeWake(
         screenOnTimestampMs: Long,

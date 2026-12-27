@@ -8,13 +8,13 @@ import kotlin.math.hypot
 
 /**
  * Pure Kotlin gesture classifier distinguishing 6 edge-swipe actions per side:
- * Straight, Diagonal Up (<= -28 deg), Diagonal Down (>= 28 deg)
- * split into Short vs. Long distance thresholds.
+ * Straight (within +/- 26 deg), Diagonal Up (<= -26 deg), Diagonal Down (>= 26 deg)
+ * split into Short (36dp) vs. Long (108dp) distance thresholds.
  */
 object EdgeGestureRecognizer {
     const val SHORT_THRESHOLD_DP = 36f
-    const val LONG_THRESHOLD_DP = 112f
-    const val DIAGONAL_ANGLE_DEG = 28.0
+    const val LONG_THRESHOLD_DP = 108f
+    const val DIAGONAL_ANGLE_DEG = 26.0
     const val MIN_INWARD_RATIO = 0.4f
 
     data class SwipeSample(
@@ -46,9 +46,9 @@ object EdgeGestureRecognizer {
 
     /**
      * Classifies gesture direction using signed angle relative to inward horizontal axis:
-     * - angle <= -28 deg -> Diagonal Up
-     * - angle >=  28 deg -> Diagonal Down
-     * - |angle| <  28 deg -> Straight
+     * - angle <= -26 deg -> Diagonal Up
+     * - angle >=  26 deg -> Diagonal Down
+     * - |angle| <  26 deg -> Straight
      */
     fun classify(inwardDxPx: Float, dyPx: Float, isLong: Boolean): SwipeType {
         val signedAngleDeg = Math.toDegrees(

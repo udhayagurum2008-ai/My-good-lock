@@ -4,7 +4,7 @@ import android.media.AudioManager
 
 enum class VolumePanelDismissDelay(val label: String, val durationMs: Long) {
     SHORT("3s", 3_000L),
-    MEDIUM("5s", 5_000L),
+    MEDIUM("4s", 4_000L),
     LONG("8s", 8_000L),
 }
 
@@ -58,12 +58,16 @@ object RingerModeHelper {
 
 data class LiveAudioLevels(
     val media: Int = 0,
+    val mediaMin: Int = 0,
     val mediaMax: Int = 15,
     val ring: Int = 0,
+    val ringMin: Int = 0,
     val ringMax: Int = 15,
     val notification: Int = 0,
+    val notificationMin: Int = 0,
     val notificationMax: Int = 15,
     val alarm: Int = 0,
+    val alarmMin: Int = 0,
     val alarmMax: Int = 15,
     val ringerMode: Int = AudioManager.RINGER_MODE_NORMAL,
 )

@@ -60,7 +60,7 @@ class ScreenshotTileService : TileService() {
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 },
             )
-        }, 420L)
+        }, 450L)
     }
 
     private fun renderTile() {

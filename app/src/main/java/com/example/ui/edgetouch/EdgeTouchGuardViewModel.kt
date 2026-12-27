@@ -117,7 +117,7 @@ class EdgeTouchGuardViewModel(
         container.edgeTouchGuardOverlayController.updateState(
             enabled = enabledOverride ?: state.isEnabled,
             isPaused = state.isPaused,
-            isScreenOn = true,
+            isScreenOn = true, // Controller checks live PowerManager.isInteractive
             isExcludedApp = false,
             config = configOverride ?: state.config,
             useAccessibilityOverlay = false,

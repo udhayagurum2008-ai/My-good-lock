@@ -156,7 +156,7 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
         val notification = sbn.notification ?: return
 
         // Skip ongoing status/progress shells and group summary shells
-        if (sbn.isOngoing) return
+        if (sbn.isOngoing || (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val app = application as? MyGoodLockApp ?: return
@@ -277,22 +277,25 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             }
-            val registered = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ContextCompat.registerReceiver(
-                        this,
-                        systemEventReceiver,
-                        filter,
-                        ContextCompat.RECEIVER_NOT_EXPORTED,
-                    )
-                } else {
-                    registerReceiver(systemEventReceiver, filter)
-                }
+            val registered = try {
+                ContextCompat.registerReceiver(
+                    this,
+                    systemEventReceiver,
+                    filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
                 true
-            }.getOrDefault(false)
+            } catch (t: Throwable) {
+                com.example.core.AppLog.e("NotificationListener", "registerReceiver failed", t)
+                false
+            }
             receiverRegistered = registered
         } else if (!shouldRegister && receiverRegistered) {
-            runCatching { unregisterReceiver(systemEventReceiver) }
+            try {
+                unregisterReceiver(systemEventReceiver)
+            } catch (t: Throwable) {
+                com.example.core.AppLog.w("NotificationListener", "unregisterReceiver failed", t)
+            }
             receiverRegistered = false
         }
     }

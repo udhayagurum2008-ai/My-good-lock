@@ -27,9 +27,7 @@ class ModuleRepository(
 
         ModuleCatalog.all.map { definition ->
             val saved = stateById[definition.id]
-            val missingPermissions = definition.requiredPermissions.filter { perm ->
-                permissionMap[perm] != true
-            }
+            val missingPermissions = computeMissingPermissions(definition.id, definition.requiredPermissions, permissionMap)
 
             val effectiveEnabled = when {
                 definition.id == ModuleCatalog.ID_SAFETY_NOTIFICATION -> prefs.safetyNotificationEnabled
@@ -53,6 +51,25 @@ class ModuleRepository(
                 lastError = saved?.lastError,
             )
         }
+    }
+
+    private fun computeMissingPermissions(
+        moduleId: String,
+        required: List<PermissionId>,
+        permissionMap: Map<PermissionId, Boolean>,
+    ): List<PermissionId> {
+        val baseMissing = required.filter { permissionMap[it] != true }.toMutableList()
+        val needsAnyOverlay = moduleId == ModuleCatalog.ID_EDGE_TOUCH_GUARD ||
+            moduleId == ModuleCatalog.ID_VOLUME_PANEL ||
+            moduleId == ModuleCatalog.ID_EDGE_GLOW
+        if (needsAnyOverlay) {
+            val hasOverlayOrAcc = permissionMap[PermissionId.ACCESSIBILITY] == true ||
+                permissionMap[PermissionId.OVERLAY] == true
+            if (!hasOverlayOrAcc && PermissionId.OVERLAY !in baseMissing) {
+                baseMissing.add(PermissionId.OVERLAY)
+            }
+        }
+        return baseMissing
     }
 
     suspend fun setModuleEnabled(moduleId: String, enabled: Boolean) {
@@ -82,6 +99,6 @@ class ModuleRepository(
     fun getMissingPermissionsFor(moduleId: String): List<PermissionId> {
         val definition = ModuleCatalog.byId(moduleId) ?: return emptyList()
         val current = permissionMonitor.refresh()
-        return definition.requiredPermissions.filter { current[it] != true }
+        return computeMissingPermissions(moduleId, definition.requiredPermissions, current)
     }
 }

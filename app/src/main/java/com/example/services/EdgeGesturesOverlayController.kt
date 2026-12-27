@@ -1,11 +1,9 @@
 package com.example.services
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -24,22 +22,17 @@ import com.example.data.model.SwipeType
 import kotlin.math.roundToInt
 
 /**
- * Lightweight WindowManager overlay controller for left and right edge gesture handles.
- * Uses TYPE_ACCESSIBILITY_OVERLAY inside AccessibilityService with
- * FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN.
- * Recognizes 6 gestures per side via EdgeGestureRecognizer with distinct haptic ticks
- * when crossing Short and Long thresholds. Immediately detached on Pause all or screen off.
+ * Lightweight native-View WindowManager overlay controller for left & right edge gesture handles,
+ * routed strictly through [OverlayWindowManager].
+ * Supports independent handle color, 0..100% transparency (invisible swipe strip),
+ * distinct short/long haptics, and automatic suppression while Side Panel is open.
  */
 class EdgeGesturesOverlayController(
     private val service: AccessibilityService,
+    private val overlayManager: OverlayWindowManager,
     private val actionExecutor: SystemActionExecutor,
     private val onFeedback: (String) -> Unit,
 ) {
-    private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-    private var leftView: View? = null
-    private var rightView: View? = null
-
     private var config: GestureConfig = GestureConfig()
     private var bindings: Map<Pair<GestureSide, SwipeType>, GestureBinding> = emptyMap()
     private var shouldShow: Boolean = false
@@ -49,54 +42,51 @@ class EdgeGesturesOverlayController(
         isPaused: Boolean,
         isScreenOn: Boolean,
         isHiddenForForegroundApp: Boolean,
+        isSuppressedBySidePanel: Boolean = false,
         config: GestureConfig,
         bindings: Map<Pair<GestureSide, SwipeType>, GestureBinding>,
     ) {
-        this.config = config
-        this.bindings = bindings
-        this.shouldShow = enabled && !isPaused && isScreenOn && !isHiddenForForegroundApp
+        overlayManager.runOnMain {
+            this.config = config
+            this.bindings = bindings
+            this.shouldShow = enabled && !isPaused && isScreenOn &&
+                !isHiddenForForegroundApp && !isSuppressedBySidePanel
 
-        if (!shouldShow) {
-            removeAll()
-            return
-        }
+            if (!shouldShow) {
+                overlayManager.remove(TAG_LEFT)
+                overlayManager.remove(TAG_RIGHT)
+                return@runOnMain
+            }
 
-        if (config.leftEnabled) {
-            attachOrUpdateHandle(GestureSide.LEFT)
-        } else {
-            removeHandle(GestureSide.LEFT)
-        }
+            if (config.leftEnabled) {
+                attachOrUpdateHandle(GestureSide.LEFT)
+            } else {
+                overlayManager.remove(TAG_LEFT)
+            }
 
-        if (config.rightEnabled) {
-            attachOrUpdateHandle(GestureSide.RIGHT)
-        } else {
-            removeHandle(GestureSide.RIGHT)
+            if (config.rightEnabled) {
+                attachOrUpdateHandle(GestureSide.RIGHT)
+            } else {
+                overlayManager.remove(TAG_RIGHT)
+            }
         }
     }
 
     private fun attachOrUpdateHandle(side: GestureSide) {
+        val tag = if (side == GestureSide.LEFT) TAG_LEFT else TAG_RIGHT
         val params = buildLayoutParams(side)
-        val existing = if (side == GestureSide.LEFT) leftView else rightView
-
-        if (existing != null && existing.isAttachedToWindow) {
+        val existing = overlayManager.currentView(tag)
+        if (existing != null) {
             applyHandleVisuals(existing, side)
-            runCatching { windowManager.updateViewLayout(existing, params) }
+            overlayManager.update(tag, params)
             return
         }
-
         val handleView = createHandleView(side)
-        val added = runCatching {
-            windowManager.addView(handleView, params)
-            true
-        }.getOrDefault(false)
-
-        if (added) {
-            if (side == GestureSide.LEFT) leftView = handleView else rightView = handleView
-        }
+        overlayManager.add(tag, handleView, params)
     }
 
     private fun buildLayoutParams(side: GestureSide): WindowManager.LayoutParams {
-        val screenHeight = currentScreenHeightPx()
+        val screenHeight = overlayManager.currentScreenHeightPx(service.resources.displayMetrics.heightPixels)
         val heightPx = dpToPx(config.heightDp).coerceAtLeast(dpToPx(48f))
         val widthPx = dpToPx(config.widthDp).coerceAtLeast(dpToPx(8f))
         val centerY = (screenHeight * config.verticalPositionPercent).roundToInt()
@@ -122,7 +112,12 @@ class EdgeGesturesOverlayController(
     }
 
     private fun createHandleView(side: GestureSide): View {
-        val container = FrameLayout(service).apply {
+        val container = object : FrameLayout(service) {
+            override fun performClick(): Boolean {
+                super.performClick()
+                return true
+            }
+        }.apply {
             contentDescription = "${side.label} gesture handle"
         }
         val pill = View(service)
@@ -174,13 +169,15 @@ class EdgeGesturesOverlayController(
 
         return View.OnTouchListener { view, event ->
             val reduceMotion = MotionUtils.shouldReduceMotion(service)
+            val showPill = config.showFeedbackPill && !reduceMotion && config.transparencyPercent < 0.995f
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.rawX
                     startY = event.rawY
                     triggered = false
                     crossedShortTicked = false
-                    if (config.showFeedbackPill && !reduceMotion) {
+                    if (showPill) {
+                        pill.animate().cancel()
                         pill.animate().scaleX(1.8f).setDuration(90).start()
                     }
                     true
@@ -198,14 +195,16 @@ class EdgeGesturesOverlayController(
                     if (sample.crossedShort && !crossedShortTicked) {
                         crossedShortTicked = true
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        if (config.showFeedbackPill && !reduceMotion) {
+                        if (showPill) {
+                            pill.animate().cancel()
                             pill.animate().scaleX(2.4f).setDuration(70).start()
                         }
                     }
                     if (sample.crossedLong) {
                         triggered = true
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        if (config.showFeedbackPill && !reduceMotion) {
+                        if (showPill) {
+                            pill.animate().cancel()
                             pill.animate().scaleX(1f).setDuration(120).start()
                         }
                         dispatchSwipe(side, sample.inwardDxPx, sample.dyPx, isLong = true)
@@ -214,7 +213,8 @@ class EdgeGesturesOverlayController(
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (config.showFeedbackPill && !reduceMotion) {
+                    if (showPill) {
+                        pill.animate().cancel()
                         pill.animate().scaleX(1f).setDuration(120).start()
                     }
                     if (!triggered && event.actionMasked == MotionEvent.ACTION_UP) {
@@ -230,6 +230,8 @@ class EdgeGesturesOverlayController(
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             }
                             dispatchSwipe(side, sample.inwardDxPx, sample.dyPx, isLong = false)
+                        } else {
+                            view.performClick()
                         }
                     }
                     true
@@ -251,26 +253,10 @@ class EdgeGesturesOverlayController(
         )
     }
 
-    private fun removeHandle(side: GestureSide) {
-        val view = if (side == GestureSide.LEFT) leftView else rightView
-        if (view != null) {
-            runCatching { view.animate().cancel() }
-            runCatching { windowManager.removeViewImmediate(view) }
-            if (side == GestureSide.LEFT) leftView = null else rightView = null
-        }
-    }
-
     fun removeAll() {
-        removeHandle(GestureSide.LEFT)
-        removeHandle(GestureSide.RIGHT)
-    }
-
-    private fun currentScreenHeightPx(): Int {
-        return runCatching {
-            windowManager.currentWindowMetrics.bounds.height()
-        }.getOrElse {
-            val metrics: DisplayMetrics = service.resources.displayMetrics
-            metrics.heightPixels
+        overlayManager.runOnMain {
+            overlayManager.remove(TAG_LEFT)
+            overlayManager.remove(TAG_RIGHT)
         }
     }
 
@@ -280,5 +266,10 @@ class EdgeGesturesOverlayController(
             dp,
             service.resources.displayMetrics,
         ).roundToInt()
+    }
+
+    companion object {
+        const val TAG_LEFT = "edge_gesture_left"
+        const val TAG_RIGHT = "edge_gesture_right"
     }
 }
