@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">My Good Lock</string>
+    <string name="unofficial_disclaimer">Personal, unofficial project. Not made by, affiliated with, or endorsed by Samsung.</string>
+    <string name="accessibility_service_label">My Good Lock Core</string>
+    <string name="accessibility_service_description">One shared helper for your chosen My Good Lock tools (Edge Gestures, Screenshot Tool, Side Panel, and Lock Screen action). Never inspects screen text, passwords, OTPs, or PINs.</string>
+    <string name="notification_listener_label">My Good Lock Notifications</string>
+    <string name="pause_all_tile_label">Pause all</string>
+    <string name="pause_all_tile_active">Paused</string>
+    <string name="pause_all_tile_ready">Ready</string>
+    <string name="safety_channel_name">Safety controls</string>
+    <string name="safety_channel_description">Shows the quick Pause all switch so you can stop every overlay and active hook in one tap.</string>
+    <string name="safety_notification_title_active">My Good Lock is active</string>
+    <string name="safety_notification_body_active">Tap Pause all to instantly stop every overlay and service hook.</string>
+    <string name="safety_notification_title_paused">My Good Lock is paused</string>
+    <string name="safety_notification_body_paused">All overlays and active hooks are stopped. Tap Resume when ready.</string>
+    <string name="action_pause_all">Pause all</string>
+    <string name="action_resume">Resume</string>
+    <string name="torch_tile_label">Torch</string>
+    <string name="screenshot_tile_label">Screenshot</string>
+    <string name="lock_tile_label">Lock screen</string>
+    <string name="side_panel_tile_label">Side panel</string>
+    <string name="sound_mode_tile_label">Sound mode</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "My Good Lock",
+  "description": "Personal, unofficial Android customization studio with modular controls, privacy-first local storage, Permission Center, and a global Pause all safety switch.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

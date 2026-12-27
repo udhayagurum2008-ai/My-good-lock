@@ -1,0 +1,264 @@
+package com.example.core
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+
+sealed class QrShareStatus {
+    data object Idle : QrShareStatus()
+    data class Running(
+        val url: String,
+        val fileName: String,
+        val fileSizeBytes: Long,
+        val remainingSeconds: Int,
+        val downloadsCompleted: Int,
+    ) : QrShareStatus()
+    data class Completed(val fileName: String) : QrShareStatus()
+    data object TimedOut : QrShareStatus()
+    data class Error(val message: String) : QrShareStatus()
+}
+
+/**
+ * Lightweight single-session local LAN HTTP server for sharing a user-picked file
+ * over Wi-Fi/hotspot via QR code. Uses a random one-time token, never makes external
+ * network calls, streams in 16KB chunks, and auto-stops after download or 10 minutes.
+ */
+class LocalQrShareServer(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _status = MutableStateFlow<QrShareStatus>(QrShareStatus.Idle)
+    val status: StateFlow<QrShareStatus> = _status.asStateFlow()
+
+    private var serverSocket: ServerSocket? = null
+    private var acceptJob: Job? = null
+    private var timerJob: Job? = null
+
+    fun start(
+        fileUri: Uri,
+        stopAfterFirstDownload: Boolean = true,
+    ) {
+        stop()
+
+        val localIp = findSiteLocalIpv4()
+        if (localIp == null) {
+            _status.value = QrShareStatus.Error("Connect to Wi-Fi or turn on a hotspot first.")
+            return
+        }
+
+        val (fileName, fileSize) = queryFileMeta(fileUri)
+        val mimeType = context.contentResolver.getType(fileUri) ?: "application/octet-stream"
+        val token = generateTokenHex()
+
+        val socket = runCatching { ServerSocket(0) }.getOrNull()
+        if (socket == null) {
+            _status.value = QrShareStatus.Error("Could not open local Wi-Fi port.")
+            return
+        }
+        serverSocket = socket
+        val url = "http://$localIp:${socket.localPort}/dl/$token"
+        val expectedPath = "/dl/$token"
+        var downloads = 0
+        var remaining = AUTO_STOP_SECONDS
+
+        _status.value = QrShareStatus.Running(
+            url = url,
+            fileName = fileName,
+            fileSizeBytes = fileSize,
+            remainingSeconds = remaining,
+            downloadsCompleted = 0,
+        )
+
+        timerJob = scope.launch {
+            while (isActive && remaining > 0) {
+                delay(1_000L)
+                remaining--
+                val current = _status.value
+                if (current is QrShareStatus.Running) {
+                    _status.value = current.copy(remainingSeconds = remaining)
+                } else {
+                    return@launch
+                }
+            }
+            if (isActive && _status.value is QrShareStatus.Running) {
+                stopInternal()
+                _status.value = QrShareStatus.TimedOut
+            }
+        }
+
+        acceptJob = scope.launch {
+            while (isActive && !socket.isClosed) {
+                val client: Socket = runCatching { socket.accept() }.getOrNull() ?: break
+                val served = handleClient(client, expectedPath, fileUri, fileName, fileSize, mimeType)
+                if (served) {
+                    downloads++
+                    if (stopAfterFirstDownload) {
+                        stopInternal()
+                        _status.value = QrShareStatus.Completed(fileName)
+                        break
+                    } else {
+                        val cur = _status.value
+                        if (cur is QrShareStatus.Running) {
+                            _status.value = cur.copy(downloadsCompleted = downloads)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        stopInternal()
+        _status.value = QrShareStatus.Idle
+    }
+
+    private fun stopInternal() {
+        timerJob?.cancel()
+        timerJob = null
+        acceptJob?.cancel()
+        acceptJob = null
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+    }
+
+    private fun handleClient(
+        client: Socket,
+        expectedPath: String,
+        fileUri: Uri,
+        fileName: String,
+        fileSize: Long,
+        mimeType: String,
+    ): Boolean {
+        return runCatching {
+            client.soTimeout = 10_000
+            client.use { sock ->
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                val requestLine = reader.readLine() ?: return false
+                val out = sock.getOutputStream()
+
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) {
+                    writeSimpleResponse(out, "400 Bad Request", "Invalid request")
+                    return false
+                }
+                val method = parts[0]
+                val rawPath = parts[1].substringBefore('?')
+
+                if (method != "GET") {
+                    writeSimpleResponse(out, "405 Method Not Allowed", "Only GET is supported")
+                    return false
+                }
+                if (rawPath != expectedPath) {
+                    writeSimpleResponse(out, "403 Forbidden", "Invalid or expired share token")
+                    return false
+                }
+
+                val input = context.contentResolver.openInputStream(fileUri)
+                    ?: run {
+                        writeSimpleResponse(out, "404 Not Found", "File no longer available")
+                        return false
+                    }
+
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
+                val headers = buildString {
+                    append("HTTP/1.1 200 OK\r\n")
+                    append("Content-Type: $mimeType\r\n")
+                    if (fileSize > 0L) append("Content-Length: $fileSize\r\n")
+                    append("Content-Disposition: attachment; filename=\"$safeName\"\r\n")
+                    append("X-Content-Type-Options: nosniff\r\n")
+                    append("Cache-Control: no-store\r\n")
+                    append("Connection: close\r\n\r\n")
+                }
+                out.write(headers.toByteArray(Charsets.US_ASCII))
+
+                input.use { stream ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                    }
+                }
+                out.flush()
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun writeSimpleResponse(out: OutputStream, status: String, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val resp = "HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        runCatching {
+            out.write(resp.toByteArray(Charsets.US_ASCII))
+            out.write(bytes)
+            out.flush()
+        }
+    }
+
+    private fun queryFileMeta(uri: Uri): Pair<String, Long> {
+        var name = "shared_file"
+        var size = -1L
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !c.isNull(nameIdx)) name = c.getString(nameIdx)
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+                }
+            }
+        }
+        return name to size
+    }
+
+    private fun findSiteLocalIpv4(): String? {
+        return runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            var fallback: String? = null
+            while (interfaces.hasMoreElements()) {
+                val nif = interfaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val name = nif.name.lowercase()
+                        if (name.contains("wlan") || name.contains("ap") || name.contains("softap")) {
+                            return ip
+                        }
+                        if (fallback == null) fallback = ip
+                    }
+                }
+            }
+            fallback
+        }.getOrNull()
+    }
+
+    private fun generateTokenHex(): String {
+        val bytes = ByteArray(8)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        const val AUTO_STOP_SECONDS = 10 * 60 // 10 minutes
+    }
+}
