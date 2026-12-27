@@ -4,11 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
+import com.example.core.EdgeHandleLayoutMath
 import com.example.data.local.SidePanelItemEntity
+import com.example.data.model.GestureConfig
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.ModuleCatalog
+import com.example.data.model.PermissionId
 import com.example.data.model.QuickActionType
 import com.example.data.model.SidePanelConfig
+import com.example.services.OverlayDiagnostic
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,11 +24,18 @@ data class SidePanelUiState(
     val isEnabled: Boolean = false,
     val isPaused: Boolean = false,
     val accessibilityReady: Boolean = false,
+    val overlayReady: Boolean = false,
+    val diagnostic: OverlayDiagnostic = OverlayDiagnostic.Disabled,
+    val overlapsEdgeGestures: Boolean = false,
     val config: SidePanelConfig = SidePanelConfig(),
+    val gestureConfig: GestureConfig = GestureConfig(),
     val items: List<SidePanelItemEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
-)
+) {
+    val canShowOverlay: Boolean
+        get() = overlayReady || accessibilityReady
+}
 
 class SidePanelViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -37,20 +48,41 @@ class SidePanelViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private val serviceStatusFlow = combine(
+        container.serviceRegistry.accessibilityConnected,
+        container.permissionMonitor.statuses,
+        container.sidePanelOverlayController.diagnostic,
+    ) { accConnected, perms, diag ->
+        Triple(accConnected, perms[PermissionId.OVERLAY] == true, diag)
+    }
+
     val uiState: StateFlow<SidePanelUiState> = combine(
         container.database.moduleStateDao().observeAll(),
         container.preferencesRepository.preferences,
         container.phase1Repository.sidePanelItems,
-        container.serviceRegistry.accessibilityConnected,
-    ) { moduleStates, prefs, items, accessibilityConnected ->
+        serviceStatusFlow,
+    ) { moduleStates, prefs, items, (accConnected, overlayGranted, diagnostic) ->
         val enabled = moduleStates.firstOrNull {
             it.moduleId == ModuleCatalog.ID_SIDE_PANEL
         }?.enabled == true
+        val edgeEnabled = moduleStates.firstOrNull {
+            it.moduleId == ModuleCatalog.ID_EDGE_GESTURES
+        }?.enabled == true
+        val overlaps = EdgeHandleLayoutMath.handlesOverlap(
+            sidePanelEnabled = enabled,
+            sidePanelConfig = prefs.sidePanelConfig,
+            edgeGesturesEnabled = edgeEnabled,
+            gestureConfig = prefs.gestureConfig,
+        )
         SidePanelUiState(
             isEnabled = enabled,
             isPaused = prefs.isPaused,
-            accessibilityReady = accessibilityConnected,
+            accessibilityReady = accConnected,
+            overlayReady = overlayGranted,
+            diagnostic = diagnostic,
+            overlapsEdgeGestures = overlaps,
             config = prefs.sidePanelConfig,
+            gestureConfig = prefs.gestureConfig,
             items = items,
         )
     }.combine(combine(installedApps, isLoadingApps) { a, l -> a to l }) { state, (apps, loading) ->
@@ -64,6 +96,7 @@ class SidePanelViewModel(private val container: AppContainer) : ViewModel() {
     fun setEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.moduleRepository.setModuleEnabled(ModuleCatalog.ID_SIDE_PANEL, enabled)
+            container.syncAfterResume()
         }
     }
 
@@ -71,6 +104,19 @@ class SidePanelViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.preferencesRepository.updateSidePanelConfig(transform(uiState.value.config))
         }
+    }
+
+    fun autoOffsetSidePanel() {
+        val state = uiState.value
+        val suggestedY = EdgeHandleLayoutMath.suggestNonOverlappingSidePanelY(
+            sidePanelConfig = state.config,
+            gestureConfig = state.gestureConfig,
+        )
+        updateConfig { it.copy(verticalPositionPercent = suggestedY) }
+    }
+
+    fun testOpenPanelNow() {
+        container.openSidePanelNow(bypassEnabledCheck = true)
     }
 
     fun loadAppsIfNeeded() {

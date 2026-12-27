@@ -226,9 +226,10 @@ object BackupCodec {
             SidePanelConfig(
                 side = runCatching { GestureSide.valueOf(sp.optString("side")) }.getOrDefault(GestureSide.RIGHT),
                 verticalPositionPercent = sp.optDouble("verticalPositionPercent", 0.45).toFloat().coerceIn(0.15f, 0.85f),
-                tabHeightDp = sp.optDouble("tabHeightDp", 110.0).toFloat().coerceIn(60f, 200f),
-                tabWidthDp = sp.optDouble("tabWidthDp", 5.0).toFloat().coerceIn(2f, 12f),
-                transparencyPercent = sp.optDouble("transparencyPercent", 0.35).toFloat().coerceIn(0f, 1f),
+                tabHeightDp = sp.optDouble("tabHeightDp", 96.0).toFloat().coerceIn(60f, 200f),
+                tabWidthDp = sp.optDouble("tabWidthDp", 5.0).toFloat().coerceIn(4f, 12f),
+                transparencyPercent = sp.optDouble("transparencyPercent", 0.20).toFloat()
+                    .coerceIn(0f, SidePanelConfig.MAX_TRANSPARENCY),
                 tabColorHex = sp.optLong("tabColorHex", 0xFF4FD1C5L),
                 showTab = sp.optBoolean("showTab", true),
             )
@@ -247,7 +248,7 @@ object BackupCodec {
         val volumePanelConfig = p?.optJSONObject("volumePanelConfig")?.let { vp ->
             VolumePanelConfig(
                 side = runCatching { GestureSide.valueOf(vp.optString("side")) }.getOrDefault(GestureSide.RIGHT),
-                autoDismissMs = vp.optLong("autoDismissMs", 5_000L).coerceIn(2_000L, 12_000L),
+                autoDismissMs = vp.optLong("autoDismissMs", 4_000L).coerceIn(2_000L, 12_000L),
                 showStreamLabels = vp.optBoolean("showStreamLabels", true),
                 showRingerToggle = vp.optBoolean("showRingerToggle", true),
                 showQuickMuteButton = vp.optBoolean("showQuickMuteButton", true),

@@ -11,9 +11,9 @@ android {
   defaultConfig {
     applicationId = "com.personal.mygoodlock"
     minSdk = 30
-    targetSdk = 37
-    versionCode = 10
-    versionName = "1.0.3"
+    targetSdk = 36
+    versionCode = 11
+    versionName = "1.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

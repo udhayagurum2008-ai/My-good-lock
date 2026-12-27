@@ -115,13 +115,17 @@ class AppPreferencesRepository(private val context: Context) {
                 showFeedbackPill = prefs[Keys.GESTURE_FEEDBACK_PILL] ?: true,
             ),
             sidePanelConfig = SidePanelConfig(
-                side = runCatching {
+                side = try {
                     GestureSide.valueOf(prefs[Keys.SIDE_PANEL_SIDE] ?: GestureSide.RIGHT.name)
-                }.getOrDefault(GestureSide.RIGHT),
-                verticalPositionPercent = prefs[Keys.SIDE_PANEL_VERTICAL_POS] ?: 0.45f,
-                tabHeightDp = prefs[Keys.SIDE_PANEL_TAB_HEIGHT_DP] ?: 110f,
-                tabWidthDp = prefs[Keys.SIDE_PANEL_TAB_WIDTH_DP] ?: 5f,
-                transparencyPercent = prefs[Keys.SIDE_PANEL_TRANSPARENCY] ?: 0.35f,
+                } catch (t: Throwable) {
+                    com.example.core.AppLog.w("AppPrefs", "Invalid SIDE_PANEL_SIDE", t)
+                    GestureSide.RIGHT
+                },
+                verticalPositionPercent = (prefs[Keys.SIDE_PANEL_VERTICAL_POS] ?: 0.45f).coerceIn(0.15f, 0.85f),
+                tabHeightDp = (prefs[Keys.SIDE_PANEL_TAB_HEIGHT_DP] ?: 96f).coerceIn(60f, 200f),
+                tabWidthDp = (prefs[Keys.SIDE_PANEL_TAB_WIDTH_DP] ?: 5f).coerceIn(4f, 12f),
+                transparencyPercent = (prefs[Keys.SIDE_PANEL_TRANSPARENCY] ?: 0.20f)
+                    .coerceIn(0f, SidePanelConfig.MAX_TRANSPARENCY),
                 tabColorHex = prefs[Keys.SIDE_PANEL_TAB_COLOR_HEX] ?: 0xFF4FD1C5L,
                 showTab = prefs[Keys.SIDE_PANEL_SHOW_TAB] ?: true,
             ),
@@ -207,8 +211,8 @@ class AppPreferencesRepository(private val context: Context) {
             prefs[Keys.SIDE_PANEL_SIDE] = config.side.name
             prefs[Keys.SIDE_PANEL_VERTICAL_POS] = config.verticalPositionPercent.coerceIn(0.15f, 0.85f)
             prefs[Keys.SIDE_PANEL_TAB_HEIGHT_DP] = config.tabHeightDp.coerceIn(60f, 200f)
-            prefs[Keys.SIDE_PANEL_TAB_WIDTH_DP] = config.tabWidthDp.coerceIn(2f, 12f)
-            prefs[Keys.SIDE_PANEL_TRANSPARENCY] = config.transparencyPercent.coerceIn(0f, 1f)
+            prefs[Keys.SIDE_PANEL_TAB_WIDTH_DP] = config.tabWidthDp.coerceIn(4f, 12f)
+            prefs[Keys.SIDE_PANEL_TRANSPARENCY] = config.transparencyPercent.coerceIn(0f, SidePanelConfig.MAX_TRANSPARENCY)
             prefs[Keys.SIDE_PANEL_TAB_COLOR_HEX] = config.tabColorHex
             prefs[Keys.SIDE_PANEL_SHOW_TAB] = config.showTab
         }

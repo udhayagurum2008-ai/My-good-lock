@@ -83,6 +83,7 @@ fun EdgeGesturesScreen(
     onToggleEnabled: (Boolean) -> Unit,
     onOpenPermissions: () -> Unit,
     onUpdateConfig: ((GestureConfig) -> GestureConfig) -> Unit,
+    onAutoOffset: () -> Unit = {},
     onSaveBinding: (GestureSide, SwipeType, QuickActionType, com.example.data.model.InstalledAppInfo?) -> Unit,
     onMirrorLeftToRight: () -> Unit,
     onRequestLoadApps: () -> Unit,
@@ -193,6 +194,41 @@ fun EdgeGesturesScreen(
                                 }
                                 TextButton(onClick = onOpenPermissions) {
                                     Text("Fix", color = statusColors.warning)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.overlapsSidePanel) {
+                    item(key = "overlap_warning") {
+                        Surface(
+                            color = statusColors.warningContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, statusColors.warning.copy(alpha = 0.45f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = statusColors.warning)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Overlaps Side Panel handle",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = statusColors.warning,
+                                    )
+                                    Text(
+                                        text = "Both handles sit on the ${state.sidePanelConfig.side.label.lowercase()}. Tap Offset to separate them.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                TextButton(onClick = onAutoOffset) {
+                                    Text("Offset", color = statusColors.warning)
                                 }
                             }
                         }

@@ -95,11 +95,21 @@ class OverlayWindowManager(
             AppLog.w("OverlayWindowManager", "add($tag, type=$effectiveType) SecurityException", sec)
             onWindowError?.invoke(tag, sec)
             false
+        } catch (ise: IllegalStateException) {
+            AppLog.w("OverlayWindowManager", "add($tag, type=$effectiveType) IllegalStateException", ise)
+            onWindowError?.invoke(tag, ise)
+            false
         } catch (t: Throwable) {
             AppLog.e("OverlayWindowManager", "add($tag, type=$effectiveType) failed", t)
             onWindowError?.invoke(tag, t)
             false
         }
+    }
+
+    fun canAttachAnyOverlay(): Boolean {
+        if (canDrawOverlaysSafe()) return true
+        return if (context is AccessibilityService) true
+        else accessibilityServiceProvider?.invoke() != null
     }
 
     fun update(tag: String, params: WindowManager.LayoutParams): Boolean {

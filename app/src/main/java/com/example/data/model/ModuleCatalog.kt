@@ -152,9 +152,9 @@ object ModuleCatalog {
             phase = 1,
             category = ModuleCategory.NAVIGATION_TOUCH,
             icon = Icons.Rounded.ViewSidebar,
-            requiredPermissions = listOf(PermissionId.ACCESSIBILITY),
+            requiredPermissions = emptyList(), // Uses Display over other apps (preferred) OR Accessibility
             isImplemented = true,
-            searchableSettings = listOf("favorite apps", "quick tools", "drag reorder", "drawer"),
+            searchableSettings = listOf("favorite apps", "quick tools", "drag reorder", "drawer", "diagnostics"),
         ),
         ModuleDefinition(
             id = ID_SCREENSHOT_TOOL,

@@ -96,12 +96,18 @@ data class GestureConfig(
 data class SidePanelConfig(
     val side: GestureSide = GestureSide.RIGHT,
     val verticalPositionPercent: Float = 0.45f, // 0.15 .. 0.85
-    val tabHeightDp: Float = 110f,              // 60 .. 200
-    val tabWidthDp: Float = 5f,                 // 2 .. 12
-    val transparencyPercent: Float = 0.35f,     // 0.0 (solid) .. 1.0 (completely invisible)
+    val tabHeightDp: Float = 96f,               // 60 .. 200
+    val tabWidthDp: Float = 5f,                 // 4 .. 12 (rendered inside a 24dp hit-zone)
+    val transparencyPercent: Float = 0.20f,     // 0.0 (solid) .. 0.65 (alpha clamped >= 0.35f so never invisible)
     val tabColorHex: Long = 0xFF4FD1C5L,
-    val showTab: Boolean = true,                // false removes the edge strip completely
-)
+    val showTab: Boolean = true,
+) {
+    companion object {
+        const val MIN_VISIBLE_ALPHA = 0.35f
+        const val MAX_TRANSPARENCY = 1f - MIN_VISIBLE_ALPHA
+        const val HIT_ZONE_WIDTH_DP = 24f
+    }
+}
 
 data class GestureBinding(
     val side: GestureSide,

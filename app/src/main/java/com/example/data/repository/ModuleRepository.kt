@@ -59,7 +59,8 @@ class ModuleRepository(
         permissionMap: Map<PermissionId, Boolean>,
     ): List<PermissionId> {
         val baseMissing = required.filter { permissionMap[it] != true }.toMutableList()
-        val needsAnyOverlay = moduleId == ModuleCatalog.ID_EDGE_TOUCH_GUARD ||
+        val needsAnyOverlay = moduleId == ModuleCatalog.ID_SIDE_PANEL ||
+            moduleId == ModuleCatalog.ID_EDGE_TOUCH_GUARD ||
             moduleId == ModuleCatalog.ID_VOLUME_PANEL ||
             moduleId == ModuleCatalog.ID_EDGE_GLOW
         if (needsAnyOverlay) {

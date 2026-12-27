@@ -11,6 +11,7 @@ import android.widget.Toast
 import com.example.MainActivity
 import com.example.MyGoodLockApp
 import com.example.R
+import com.example.core.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,7 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Native Quick Settings tile opening the slide-out Side Panel overlay after dismissing the shade.
+ * Native Quick Settings tile opening the slide-out Side Panel overlay.
+ * Works independently via OverlayHostService (Display over other apps) OR Accessibility fallback.
  */
 class SidePanelTileService : TileService() {
 
@@ -37,13 +39,18 @@ class SidePanelTileService : TileService() {
         tileScope.launch {
             val isPaused = app.container.preferencesRepository.preferences.first().isPaused
             val acc = app.container.serviceRegistry.currentAccessibilityService()
+            val canAttach = acc != null || OverlayHostService.safeCanDrawOverlays(this@SidePanelTileService)
             when {
                 isPaused -> {
                     Toast.makeText(this@SidePanelTileService, "Resume Pause all first.", Toast.LENGTH_SHORT).show()
                     renderTile()
                 }
-                acc == null -> {
-                    Toast.makeText(this@SidePanelTileService, "Turn on Accessibility service first.", Toast.LENGTH_SHORT).show()
+                !canAttach -> {
+                    Toast.makeText(
+                        this@SidePanelTileService,
+                        "Allow Display over other apps or Accessibility first.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                     TileServiceCompat.startActivityAndCollapseCompat(
                         this@SidePanelTileService,
                         Intent(this@SidePanelTileService, MainActivity::class.java),
@@ -52,15 +59,17 @@ class SidePanelTileService : TileService() {
                     renderTile()
                 }
                 else -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        runCatching {
+                    if (acc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        try {
                             acc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+                        } catch (t: Throwable) {
+                            AppLog.w("SidePanelTile", "Dismiss shade failed", t)
                         }
                     }
                     mainHandler.removeCallbacksAndMessages(null)
                     mainHandler.postDelayed({
                         if (!app.container.serviceRegistry.isPaused.value) {
-                            acc.openSidePanelNow()
+                            app.container.openSidePanelNow(bypassEnabledCheck = true)
                         }
                     }, 300L)
                 }
@@ -72,16 +81,16 @@ class SidePanelTileService : TileService() {
         val tile = qsTile ?: return
         val app = application as? MyGoodLockApp ?: return
         val isPaused = app.container.preferencesRepository.preferences.first().isPaused
-        val accReady = app.container.serviceRegistry.currentAccessibilityService() != null
+        val ready = app.container.appOverlayManager.canAttachAnyOverlay()
         tile.label = getString(R.string.side_panel_tile_label)
         when {
             isPaused -> {
                 tile.state = Tile.STATE_UNAVAILABLE
                 tile.subtitle = "Paused"
             }
-            !accReady -> {
+            !ready -> {
                 tile.state = Tile.STATE_UNAVAILABLE
-                tile.subtitle = "Needs Accessibility"
+                tile.subtitle = "Needs overlay"
             }
             else -> {
                 tile.state = Tile.STATE_INACTIVE

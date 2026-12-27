@@ -95,6 +95,8 @@ fun SidePanelScreen(
     onBack: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onOpenPermissions: () -> Unit,
+    onTestOpenPanel: () -> Unit = {},
+    onAutoOffset: () -> Unit = {},
     onUpdateConfig: ((SidePanelConfig) -> SidePanelConfig) -> Unit,
     onRequestLoadApps: () -> Unit,
     onAddApp: (InstalledAppInfo) -> Unit,
@@ -143,6 +145,101 @@ fun SidePanelScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                // Live diagnostic banner + working Test Open Panel Now button
+                item(key = "diagnostic") {
+                    val diag = state.diagnostic
+                    val (diagTitle, diagDetail, diagTint, diagBg) = when (diag) {
+                        is com.example.services.OverlayDiagnostic.HandleAttached -> Quad(
+                            "Live: Handle attached",
+                            "Edge pill active on ${diag.side.label.lowercase()} (y=${diag.yPx}px). Tap or swipe inward ≥ 24dp.",
+                            statusColors.on,
+                            statusColors.onContainer,
+                        )
+                        is com.example.services.OverlayDiagnostic.PanelOpen -> Quad(
+                            "Live: Panel open",
+                            "Slide-out drawer is currently rendered on screen.",
+                            statusColors.on,
+                            statusColors.onContainer,
+                        )
+                        is com.example.services.OverlayDiagnostic.Paused -> Quad(
+                            "Live: Paused",
+                            "All overlays are stopped by Pause all.",
+                            statusColors.danger,
+                            statusColors.dangerContainer,
+                        )
+                        is com.example.services.OverlayDiagnostic.MissingOverlayPermission -> Quad(
+                            "Live: Missing overlay permission",
+                            "Grant Display over other apps (survives updates) or Accessibility.",
+                            statusColors.warning,
+                            statusColors.warningContainer,
+                        )
+                        is com.example.services.OverlayDiagnostic.ScreenOff -> Quad(
+                            "Live: Suspended (screen off)",
+                            "Zero overlay drawing while locked.",
+                            statusColors.off,
+                            statusColors.offContainer,
+                        )
+                        is com.example.services.OverlayDiagnostic.Error -> Quad(
+                            "Live: Overlay error",
+                            diag.reason,
+                            statusColors.danger,
+                            statusColors.dangerContainer,
+                        )
+                        is com.example.services.OverlayDiagnostic.Disabled -> Quad(
+                            "Live: Disabled",
+                            if (state.isEnabled && !state.config.showTab) {
+                                "Edge tab is hidden. Tap Restore Handle below or use Quick Tile."
+                            } else {
+                                "Turn on Enable side panel to attach the edge handle."
+                            },
+                            statusColors.off,
+                            MaterialTheme.colorScheme.surfaceContainer,
+                        )
+                    }
+                    Surface(
+                        color = diagBg,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, diagTint.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("side_panel_diagnostic_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(diagTitle, style = MaterialTheme.typography.titleSmall, color = diagTint)
+                                Text(
+                                    diagDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = onTestOpenPanel,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("side_panel_test_open_button"),
+                                ) {
+                                    Text("Test Open Panel Now", maxLines = 1)
+                                }
+                                if (state.isEnabled && !state.config.showTab) {
+                                    FilledTonalButton(
+                                        onClick = { onUpdateConfig { it.copy(showTab = true) } },
+                                    ) {
+                                        Text("Restore Handle")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "master") {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -160,11 +257,10 @@ fun SidePanelScreen(
                                 Text(
                                     text = when {
                                         state.isPaused -> "Currently paused by Pause all."
-                                        state.isEnabled && !state.accessibilityReady -> "Needs Accessibility service turned on."
-                                        state.isEnabled && !state.config.showTab -> "Edge tab removed. Launch via Edge gesture or Quick Tile."
-                                        state.isEnabled && state.config.transparencyPercent >= 0.995f -> "Invisible touch area on ${state.config.side.label.lowercase()}."
-                                        state.isEnabled -> "Edge tab active on ${state.config.side.label.lowercase()}."
-                                        else -> "Off by default. Removed instantly by Pause all."
+                                        state.isEnabled && !state.canShowOverlay -> "Needs Display over other apps or Accessibility."
+                                        state.isEnabled && !state.config.showTab -> "Edge tab hidden. Use Edge gesture, Quick Tile, or Restore Handle."
+                                        state.isEnabled -> "Independent host ready on ${state.config.side.label.lowercase()}."
+                                        else -> "Off by default. Survives updates when Display over other apps is granted."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -179,7 +275,7 @@ fun SidePanelScreen(
                     }
                 }
 
-                if (!state.accessibilityReady) {
+                if (!state.canShowOverlay) {
                     item(key = "warning") {
                         Surface(
                             color = statusColors.warningContainer,
@@ -195,14 +291,44 @@ fun SidePanelScreen(
                             ) {
                                 Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = statusColors.warning)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Accessibility service off", style = MaterialTheme.typography.titleSmall, color = statusColors.warning)
+                                    Text("Overlay permission needed", style = MaterialTheme.typography.titleSmall, color = statusColors.warning)
                                     Text(
-                                        "Turn on My Good Lock Core to show the slide-out panel.",
+                                        "Allow Display over other apps (recommended — survives APK updates) or Accessibility.",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
                                 TextButton(onClick = onOpenPermissions) {
                                     Text("Fix", color = statusColors.warning)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.overlapsEdgeGestures) {
+                    item(key = "overlap_warning") {
+                        Surface(
+                            color = statusColors.warningContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, statusColors.warning.copy(alpha = 0.45f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = statusColors.warning)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Overlaps Edge Gestures", style = MaterialTheme.typography.titleSmall, color = statusColors.warning)
+                                    Text(
+                                        "Both handles share the ${state.config.side.label.lowercase()} vertically.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                TextButton(onClick = onAutoOffset) {
+                                    Text("Offset", color = statusColors.warning)
                                 }
                             }
                         }
@@ -228,8 +354,7 @@ fun SidePanelScreen(
                                     Text(
                                         text = when {
                                             !state.config.showTab -> "Removed. Open via Edge gesture or Quick Tile."
-                                            state.config.transparencyPercent >= 0.995f -> "Invisible touch area active on ${state.config.side.label.lowercase()}."
-                                            else -> "Tap the strip on ${state.config.side.label.lowercase()} to open."
+                                            else -> "24dp hit-zone with visible pill on ${state.config.side.label.lowercase()} (min 35% opacity)."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -267,29 +392,17 @@ fun SidePanelScreen(
                                 }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "Tab color",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        TextButton(
-                                            onClick = { onUpdateConfig { it.copy(transparencyPercent = 1f) } },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        ) {
-                                            Text("Make invisible (keep touch)", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
+                                    Text(
+                                        "Tab color",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         EdgeHandlePalette.swatches.forEach { (name, hex) ->
-                                            val selected = state.config.tabColorHex == hex && state.config.transparencyPercent < 0.995f
+                                            val selected = state.config.tabColorHex == hex
                                             val swatchColor = Color(hex)
                                             val checkTint = if (hex == 0xFFFFFFFFL || hex == 0xFFFBBF24L) Color(0xFF0D0F14) else Color.White
                                             Box(
@@ -303,12 +416,7 @@ fun SidePanelScreen(
                                                         shape = CircleShape,
                                                     )
                                                     .clickable {
-                                                        onUpdateConfig {
-                                                            it.copy(
-                                                                tabColorHex = hex,
-                                                                transparencyPercent = if (it.transparencyPercent >= 0.995f) 0.35f else it.transparencyPercent,
-                                                            )
-                                                        }
+                                                        onUpdateConfig { it.copy(tabColorHex = hex) }
                                                     },
                                                 contentAlignment = Alignment.Center,
                                             ) {
@@ -340,21 +448,18 @@ fun SidePanelScreen(
                                     onChange = { v -> onUpdateConfig { it.copy(tabHeightDp = v) } },
                                 )
                                 LabeledSlider(
-                                    label = "Tab thickness",
+                                    label = "Pill width (24dp touch area)",
                                     valueText = "${state.config.tabWidthDp.roundToInt()} dp",
-                                    value = state.config.tabWidthDp,
-                                    range = 2f..12f,
+                                    value = state.config.tabWidthDp.coerceIn(4f, 12f),
+                                    range = 4f..12f,
                                     onChange = { v -> onUpdateConfig { it.copy(tabWidthDp = v) } },
                                 )
+                                val clampedT = state.config.transparencyPercent.coerceIn(0f, SidePanelConfig.MAX_TRANSPARENCY)
                                 LabeledSlider(
-                                    label = "Transparency",
-                                    valueText = if (state.config.transparencyPercent >= 0.995f) {
-                                        "100% (invisible)"
-                                    } else {
-                                        "${(state.config.transparencyPercent * 100).roundToInt()}%"
-                                    },
-                                    value = state.config.transparencyPercent,
-                                    range = 0f..1f,
+                                    label = "Transparency (min 35% visible)",
+                                    valueText = "${(clampedT * 100).roundToInt()}%",
+                                    value = clampedT,
+                                    range = 0f..SidePanelConfig.MAX_TRANSPARENCY,
                                     onChange = { v -> onUpdateConfig { it.copy(transparencyPercent = v) } },
                                 )
                             }
@@ -619,7 +724,8 @@ private fun LabeledSlider(
 private fun SidePanelTabPreview(config: SidePanelConfig) {
     val outlineColor = MaterialTheme.colorScheme.outline
     val surfaceColor = MaterialTheme.colorScheme.background
-    val alpha = (1f - config.transparencyPercent).coerceIn(0f, 1f)
+    val clampedT = config.transparencyPercent.coerceIn(0f, SidePanelConfig.MAX_TRANSPARENCY)
+    val alpha = (1f - clampedT).coerceIn(SidePanelConfig.MIN_VISIBLE_ALPHA, 1f)
     val tabColor = Color(config.tabColorHex).copy(alpha = alpha)
 
     Canvas(
@@ -646,28 +752,19 @@ private fun SidePanelTabPreview(config: SidePanelConfig) {
 
         val heightFrac = (config.tabHeightDp / 400f).coerceIn(0.14f, 0.50f)
         val tabH = size.height * heightFrac
-        val tabW = (config.tabWidthDp * 1.4f).coerceIn(4f, 18f)
+        val tabW = (config.tabWidthDp.coerceIn(4f, 12f) * 1.4f).coerceIn(5.5f, 18f)
         val topY = (size.height * config.verticalPositionPercent - tabH / 2f)
             .coerceIn(10f, size.height - tabH - 10f)
         val leftX = if (config.side == GestureSide.LEFT) 3f else size.width - tabW - 3f
 
-        if (alpha <= 0.01f) {
-            // Subtle outline in preview only so user knows where the invisible tap strip sits
-            drawRoundRect(
-                color = outlineColor.copy(alpha = 0.55f),
-                topLeft = Offset(leftX, topY),
-                size = Size(tabW, tabH),
-                cornerRadius = CornerRadius(6f, 6f),
-                style = Stroke(width = 1.5f),
-            )
-        } else {
-            drawRoundRect(
-                color = tabColor,
-                topLeft = Offset(leftX, topY),
-                size = Size(tabW, tabH),
-                cornerRadius = CornerRadius(6f, 6f),
-            )
-        }
+        drawRoundRect(
+            color = tabColor,
+            topLeft = Offset(leftX, topY),
+            size = Size(tabW, tabH),
+            cornerRadius = CornerRadius(6f, 6f),
+        )
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 

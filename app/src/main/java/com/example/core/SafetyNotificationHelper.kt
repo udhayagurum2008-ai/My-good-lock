@@ -29,12 +29,8 @@ class SafetyNotificationHelper(private val context: Context) {
         manager.createNotificationChannel(channel)
     }
 
-    fun showOrUpdate(isPaused: Boolean): Boolean {
+    fun buildNotification(isPaused: Boolean): android.app.Notification {
         ensureChannel()
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            return false
-        }
-
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -71,7 +67,7 @@ class SafetyNotificationHelper(private val context: Context) {
             context.getString(R.string.action_pause_all)
         }
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_pause_tile)
             .setContentTitle(title)
             .setContentText(body)
@@ -81,8 +77,18 @@ class SafetyNotificationHelper(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(R.drawable.ic_pause_tile, actionLabel, actionPending)
             .build()
+    }
+
+    fun showOrUpdate(isPaused: Boolean): Boolean {
+        ensureChannel()
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return false
+        }
+
+        val notification = buildNotification(isPaused)
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
             androidx.core.content.ContextCompat.checkSelfPermission(
@@ -93,15 +99,20 @@ class SafetyNotificationHelper(private val context: Context) {
             return false
         }
 
-        return runCatching {
+        return try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("SafetyNotification", "notify() failed", t)
+            false
+        }
     }
 
     fun cancel() {
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+        } catch (t: Throwable) {
+            AppLog.w("SafetyNotification", "cancel() failed", t)
         }
     }
 

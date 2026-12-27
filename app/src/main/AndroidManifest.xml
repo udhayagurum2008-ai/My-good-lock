@@ -4,8 +4,7 @@
     <!-- Optional runtime permission (Android 13+) asked only when user enables the safety notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android 17 (targetSdk 37+) runtime permission required strictly for local Wi-Fi QR Share LAN ServerSocket -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Note: targetSdk = 36 does NOT declare ACCESS_LOCAL_NETWORK (required only when targetSdk >= 37). -->
 
     <!-- Optional just-in-time permissions used ONLY if user chooses the MediaStore Gallery scan in Duplicate Media Cleaner -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -22,6 +21,11 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
+    <!-- Keeps user-enabled Quick-Access Side Panel & Edge Touch Guard alive even if Accessibility unbinds after update -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Used solely to open a local LAN ServerSocket for Wi-Fi QR Share (zero external internet calls) -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -72,6 +76,16 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Independent lightweight overlay host surviving post-update Accessibility unbinding -->
+        <service
+            android:name=".services.OverlayHostService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled quick-access side panel and touch overlays" />
+        </service>
 
         <!-- One shared Accessibility Service for all modules; canRetrieveWindowContent=false -->
         <service
@@ -164,6 +178,16 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Post-update and reboot auto-recovery for Quick Tiles, Pause All state & OverlayHostService -->
+        <receiver
+            android:name=".services.PackageUpdateAndBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Internal receiver for Pause all / Resume notification actions -->
         <receiver

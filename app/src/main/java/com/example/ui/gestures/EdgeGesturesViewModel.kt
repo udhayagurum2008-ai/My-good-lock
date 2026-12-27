@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
+import com.example.core.EdgeHandleLayoutMath
 import com.example.data.local.HiddenGestureAppEntity
 import com.example.data.model.GestureBinding
 import com.example.data.model.GestureConfig
@@ -11,6 +12,7 @@ import com.example.data.model.GestureSide
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.ModuleCatalog
 import com.example.data.model.QuickActionType
+import com.example.data.model.SidePanelConfig
 import com.example.data.model.SwipeType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +25,8 @@ data class EdgeGesturesUiState(
     val isEnabled: Boolean = false,
     val isPaused: Boolean = false,
     val accessibilityReady: Boolean = false,
+    val overlapsSidePanel: Boolean = false,
+    val sidePanelConfig: SidePanelConfig = SidePanelConfig(),
     val config: GestureConfig = GestureConfig(),
     val bindings: Map<Pair<GestureSide, SwipeType>, GestureBinding> = emptyMap(),
     val hiddenApps: List<HiddenGestureAppEntity> = emptyList(),
@@ -51,10 +55,21 @@ class EdgeGesturesViewModel(private val container: AppContainer) : ViewModel() {
         val enabled = moduleStates.firstOrNull {
             it.moduleId == ModuleCatalog.ID_EDGE_GESTURES
         }?.enabled == true
+        val sidePanelEnabled = moduleStates.firstOrNull {
+            it.moduleId == ModuleCatalog.ID_SIDE_PANEL
+        }?.enabled == true
+        val overlaps = EdgeHandleLayoutMath.handlesOverlap(
+            sidePanelEnabled = sidePanelEnabled,
+            sidePanelConfig = prefs.sidePanelConfig,
+            edgeGesturesEnabled = enabled,
+            gestureConfig = prefs.gestureConfig,
+        )
         EdgeGesturesUiState(
             isEnabled = enabled,
             isPaused = prefs.isPaused,
             accessibilityReady = accessibilityConnected,
+            overlapsSidePanel = overlaps,
+            sidePanelConfig = prefs.sidePanelConfig,
             config = prefs.gestureConfig,
             bindings = bindings,
             hiddenApps = hiddenApps,
@@ -69,8 +84,33 @@ class EdgeGesturesViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val current = uiState.value
+            if (enabled && EdgeHandleLayoutMath.handlesOverlap(
+                    sidePanelEnabled = true,
+                    sidePanelConfig = current.sidePanelConfig,
+                    edgeGesturesEnabled = true,
+                    gestureConfig = current.config,
+                )
+            ) {
+                val safeY = EdgeHandleLayoutMath.suggestNonOverlappingGestureY(
+                    sidePanelConfig = current.sidePanelConfig,
+                    gestureConfig = current.config,
+                )
+                container.preferencesRepository.updateGestureConfig(
+                    current.config.copy(verticalPositionPercent = safeY),
+                )
+            }
             container.moduleRepository.setModuleEnabled(ModuleCatalog.ID_EDGE_GESTURES, enabled)
         }
+    }
+
+    fun autoOffsetFromSidePanel() {
+        val current = uiState.value
+        val safeY = EdgeHandleLayoutMath.suggestNonOverlappingGestureY(
+            sidePanelConfig = current.sidePanelConfig,
+            gestureConfig = current.config,
+        )
+        updateConfig { it.copy(verticalPositionPercent = safeY) }
     }
 
     fun updateConfig(transform: (GestureConfig) -> GestureConfig) {

@@ -100,9 +100,12 @@ class LocalQrShareServer(private val context: Context) {
         val mimeType = context.contentResolver.getType(fileUri) ?: "application/octet-stream"
         val token = generateTokenHex()
 
-        val socket = runCatching {
+        val socket = try {
             ServerSocket(0, 4, bindAddress)
-        }.getOrNull()
+        } catch (t: Throwable) {
+            AppLog.w("QrShare", "ServerSocket bind failed on $hostIp", t)
+            null
+        }
         if (socket == null) {
             _status.value = QrShareStatus.Error("Could not open local Wi-Fi port on $hostIp.")
             return

@@ -176,6 +176,7 @@ private fun MyGoodLockRoot(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemState()
+                appContainer.syncAfterResume()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -345,6 +346,7 @@ private fun MyGoodLockRoot(
                             onToggleEnabled = vm::setEnabled,
                             onOpenPermissions = { navigateTo(AppDestination.PERMISSIONS) },
                             onUpdateConfig = vm::updateConfig,
+                            onAutoOffset = vm::autoOffsetFromSidePanel,
                             onSaveBinding = vm::saveBinding,
                             onMirrorLeftToRight = vm::mirrorLeftToRight,
                             onRequestLoadApps = vm::loadAppsIfNeeded,
@@ -376,6 +378,8 @@ private fun MyGoodLockRoot(
                             onBack = { navController.popBackStack() },
                             onToggleEnabled = vm::setEnabled,
                             onOpenPermissions = { navigateTo(AppDestination.PERMISSIONS) },
+                            onTestOpenPanel = vm::testOpenPanelNow,
+                            onAutoOffset = vm::autoOffsetSidePanel,
                             onUpdateConfig = vm::updateConfig,
                             onRequestLoadApps = vm::loadAppsIfNeeded,
                             onAddApp = vm::addApp,

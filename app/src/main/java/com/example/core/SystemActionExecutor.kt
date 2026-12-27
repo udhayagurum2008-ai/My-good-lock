@@ -29,6 +29,7 @@ class SystemActionExecutor(
     private val serviceRegistry: ActiveServiceRegistry,
     private val pauseAllManager: PauseAllManager,
     private val onOpenCustomVolumePanel: (() -> Boolean)? = null,
+    private val onOpenSidePanel: (() -> Boolean)? = null,
 ) {
     private val executorScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -90,8 +91,14 @@ class SystemActionExecutor(
             QuickActionType.QUICK_PANEL -> performGlobal(accessibility, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, onFeedback)
             QuickActionType.LOCK_SCREEN -> performGlobal(accessibility, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, onFeedback)
             QuickActionType.SIDE_PANEL -> {
-                if (accessibility == null) {
-                    onFeedback?.invoke("Turn on Accessibility service to open Side Panel.")
+                if (onOpenSidePanel != null) {
+                    val ok = onOpenSidePanel.invoke()
+                    if (!ok) {
+                        onFeedback?.invoke("Turn on Display over other apps or Accessibility to open Side Panel.")
+                    }
+                    ok
+                } else if (accessibility == null) {
+                    onFeedback?.invoke("Turn on Display over other apps or Accessibility to open Side Panel.")
                     false
                 } else {
                     accessibility.openSidePanelNow()

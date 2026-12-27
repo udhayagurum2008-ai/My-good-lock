@@ -17,13 +17,10 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.example.MyGoodLockApp
 import com.example.core.AppLog
-import com.example.data.local.SidePanelItemEntity
-import com.example.data.model.EdgeTouchGuardConfig
 import com.example.data.model.GestureBinding
 import com.example.data.model.GestureConfig
 import com.example.data.model.GestureSide
 import com.example.data.model.ModuleCatalog
-import com.example.data.model.SidePanelConfig
 import com.example.data.model.SwipeType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,16 +32,14 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * Single shared Accessibility Service for Edge Gestures, Side Panel, Screenshot Studio,
- * Lock Screen, and Edge Touch Guard.
+ * Single shared Accessibility Service (canRetrieveWindowContent = false).
  *
- * - canRetrieveWindowContent = false (never inspects text, OTPs, PINs, or passwords).
- * - Uses [OverlayWindowManager] scoped to this AccessibilityService context so overlays
- *   stay main-thread-safe, registry-tracked, and flicker-free.
- * - Registers ACTION_SCREEN_OFF / ACTION_SCREEN_ON / ACTION_USER_PRESENT via ContextCompat
- *   RECEIVER_NOT_EXPORTED and unregisters cleanly in both onUnbind() and onDestroy().
- * - Ignores self-package and SystemUI window transitions so opening our own overlay never
- *   collides with foreground auto-hide or re-triggers Side Panel layout updates.
+ * Powers Edge Gestures, Accessibility Screenshot capture (HardwareBuffer copy+close on IO),
+ * global actions (Back/Home/Recents/Notifications/Quick Settings/Lock Screen), and
+ * foreground-app / screen-off awareness.
+ *
+ * Side Panel and Edge Touch Guard are owned by AppContainer + OverlayHostService so they
+ * never vanish when a sideloaded APK update unbinds AccessibilityService.
  */
 class MyGoodLockAccessibilityService : AccessibilityService() {
 
@@ -52,7 +47,6 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
 
     private var serviceOverlayManager: OverlayWindowManager? = null
     private var edgeGesturesController: EdgeGesturesOverlayController? = null
-    private var sidePanelController: SidePanelOverlayController? = null
     private var screenReceiverRegistered: Boolean = false
     private var isShutDown: Boolean = false
 
@@ -63,21 +57,12 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
     private var isScreenOn: Boolean = false
 
     @Volatile
-    private var isSidePanelOpenOrOpening: Boolean = false
-
-    @Volatile
     private var currentForegroundPackage: String? = null
 
     private var lastEdgeEnabled: Boolean = false
-    private var lastSidePanelEnabled: Boolean = false
-    private var lastGuardEnabled: Boolean = false
     private var lastGestureConfig: GestureConfig = GestureConfig()
-    private var lastSidePanelConfig: SidePanelConfig = SidePanelConfig()
-    private var lastGuardConfig: EdgeTouchGuardConfig = EdgeTouchGuardConfig()
     private var lastBindings: Map<Pair<GestureSide, SwipeType>, GestureBinding> = emptyMap()
     private var lastHiddenPackages: Set<String> = emptySet()
-    private var lastGuardExcludedPackages: Set<String> = emptySet()
-    private var lastSidePanelItems: List<SidePanelItemEntity> = emptyList()
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -85,21 +70,21 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
-                    container?.volumePanelOverlayController?.hide()
-                    container?.screenshotPreviewOverlayController?.hide()
-                    container?.edgeGlowOverlayController?.removeGlow()
-                    refreshOverlays()
+                    container?.onScreenStateChanged(isScreenOn = false)
+                    refreshEdgeGestures()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     val keyguard = getSystemService(KeyguardManager::class.java)
                     if (keyguard?.isKeyguardLocked != true) {
                         isScreenOn = true
-                        refreshOverlays()
+                        container?.onScreenStateChanged(isScreenOn = true)
+                        refreshEdgeGestures()
                     }
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     isScreenOn = true
-                    refreshOverlays()
+                    container?.onScreenStateChanged(isScreenOn = true)
+                    refreshEdgeGestures()
                 }
             }
         }
@@ -129,29 +114,15 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
             actionExecutor = container.systemActionExecutor,
             onFeedback = { msg -> showToast(msg) },
         )
-        sidePanelController = SidePanelOverlayController(
-            service = this,
-            overlayManager = overlayMgr,
-            actionExecutor = container.systemActionExecutor,
-            iconCache = container.appIconCache,
-            scope = serviceScope,
-            onFeedback = { msg -> showToast(msg) },
-            onPanelVisibilityChanged = { open ->
-                isSidePanelOpenOrOpening = open
-                refreshEdgeStripsOnly()
-            },
-        )
 
         container.serviceRegistry.attachAccessibility(this)
         container.serviceRegistry.registerOverlayCleanup("edge_gestures") {
             edgeGesturesController?.removeAll()
         }
-        container.serviceRegistry.registerOverlayCleanup("side_panel") {
-            sidePanelController?.removeAll()
-        }
-        // Touch preview controller so its cleanup hook is registered immediately
+        // Touch preview & independent overlays so cleanup hooks stay registered.
         container.screenshotPreviewOverlayController
         container.permissionMonitor.refresh()
+        container.onScreenStateChanged(isScreenOn)
 
         registerScreenReceiverIfNeeded()
 
@@ -160,46 +131,28 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
             scope = serviceScope,
         ) {
             container.phase1Repository.ensureDefaultBindingsIfEmpty()
-            container.phase1Repository.seedDefaultSidePanelToolsIfEmpty()
 
-            val baseFlow = combine(
+            combine(
                 container.preferencesRepository.preferences,
                 container.database.moduleStateDao().observeAll(),
                 container.phase1Repository.gestureBindings,
                 container.phase1Repository.hiddenApps,
-                container.phase1Repository.sidePanelItems,
-            ) { prefs, moduleStates, bindings, hiddenApps, sidePanelItems ->
+            ) { prefs, moduleStates, bindings, hiddenApps ->
                 val stateMap = moduleStates.associateBy { it.moduleId }
                 Snapshot(
                     isPaused = prefs.isPaused,
                     edgeEnabled = stateMap[ModuleCatalog.ID_EDGE_GESTURES]?.enabled == true,
-                    sidePanelEnabled = stateMap[ModuleCatalog.ID_SIDE_PANEL]?.enabled == true,
-                    guardEnabled = stateMap[ModuleCatalog.ID_EDGE_TOUCH_GUARD]?.enabled == true,
                     gestureConfig = prefs.gestureConfig,
-                    sidePanelConfig = prefs.sidePanelConfig,
-                    guardConfig = prefs.edgeTouchGuardConfig,
                     bindings = bindings,
                     hiddenPackages = hiddenApps.map { it.packageName }.toSet(),
-                    guardExcludedPackages = emptySet(),
-                    sidePanelItems = sidePanelItems,
                 )
-            }
-
-            combine(baseFlow, container.phase3Repository.guardExcludedApps) { snap, guardExcluded ->
-                snap.copy(guardExcludedPackages = guardExcluded.map { it.packageName }.toSet())
             }.collect { snap ->
                 isGloballyPaused = snap.isPaused
                 lastEdgeEnabled = snap.edgeEnabled
-                lastSidePanelEnabled = snap.sidePanelEnabled
-                lastGuardEnabled = snap.guardEnabled
                 lastGestureConfig = snap.gestureConfig
-                lastSidePanelConfig = snap.sidePanelConfig
-                lastGuardConfig = snap.guardConfig
                 lastBindings = snap.bindings
                 lastHiddenPackages = snap.hiddenPackages
-                lastGuardExcludedPackages = snap.guardExcludedPackages
-                lastSidePanelItems = snap.sidePanelItems
-                refreshOverlays()
+                refreshEdgeGestures()
             }
         }
     }
@@ -237,48 +190,52 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        refreshOverlays()
+        val container = (application as? MyGoodLockApp)?.container
+        container?.onForegroundAppChanged(currentForegroundPackage, isDeviceLandscape())
+        refreshEdgeGestures()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (isGloballyPaused || event == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
-            // Ignore our own overlay windows & SystemUI transient windows so opening Side Panel
-            // or Volume Panel never causes foreground package thrash or handle flicker.
             if (pkg == packageName || pkg == "com.android.systemui" || pkg == "android") {
                 return
             }
             if (pkg != currentForegroundPackage) {
                 currentForegroundPackage = pkg
-                refreshOverlays()
+                val container = (application as? MyGoodLockApp)?.container
+                container?.onForegroundAppChanged(pkg, isDeviceLandscape())
+                refreshEdgeGestures()
             }
         }
     }
 
     override fun onInterrupt() {
-        clearAllOverlays()
+        edgeGesturesController?.removeAll()
+        val container = (application as? MyGoodLockApp)?.container
+        container?.volumePanelOverlayController?.hide()
+        container?.screenshotPreviewOverlayController?.hide()
     }
 
     fun onGlobalPauseChanged(paused: Boolean) {
         isGloballyPaused = paused
         if (paused) {
-            clearAllOverlays()
+            edgeGesturesController?.removeAll()
         } else {
-            refreshOverlays()
+            refreshEdgeGestures()
         }
     }
 
-    private fun clearAllOverlays() {
-        val container = (application as? MyGoodLockApp)?.container
-        edgeGesturesController?.removeAll()
-        sidePanelController?.removeAll()
-        container?.edgeTouchGuardOverlayController?.removeAll()
-        container?.volumePanelOverlayController?.hide()
-        container?.screenshotPreviewOverlayController?.hide()
+    fun onSidePanelVisibilityChanged(open: Boolean) {
+        if (open) {
+            edgeGesturesController?.removeAll()
+        } else {
+            refreshEdgeGestures()
+        }
     }
 
-    private fun refreshEdgeStripsOnly() {
+    private fun refreshEdgeGestures() {
         val container = (application as? MyGoodLockApp)?.container ?: return
         val pkg = currentForegroundPackage
         val isLandscape = isDeviceLandscape()
@@ -293,54 +250,18 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
                 isPaused = isGloballyPaused,
                 isScreenOn = isScreenOn,
                 isHiddenForForegroundApp = hiddenByUser || hiddenByGame,
-                isSuppressedBySidePanel = isSidePanelOpenOrOpening,
+                isSuppressedBySidePanel = container.isSidePanelOpen(),
                 config = lastGestureConfig,
                 bindings = lastBindings,
-            )
-        }
-
-        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_EDGE_TOUCH_GUARD) {
-            val guardExcluded = pkg != null && lastGuardExcludedPackages.contains(pkg)
-            container.edgeTouchGuardOverlayController.updateState(
-                enabled = lastGuardEnabled,
-                isPaused = isGloballyPaused,
-                isScreenOn = isScreenOn,
-                isExcludedApp = guardExcluded,
-                isSuppressedBySidePanel = isSidePanelOpenOrOpening,
-                config = lastGuardConfig,
-                useAccessibilityOverlay = true,
-            )
-        }
-    }
-
-    private fun refreshOverlays() {
-        val container = (application as? MyGoodLockApp)?.container ?: return
-        refreshEdgeStripsOnly()
-
-        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_SIDE_PANEL) {
-            sidePanelController?.updateState(
-                enabled = lastSidePanelEnabled,
-                isPaused = isGloballyPaused,
-                isScreenOn = isScreenOn,
-                config = lastSidePanelConfig,
-                items = lastSidePanelItems,
             )
         }
     }
 
     fun openSidePanelNow() {
-        if (isGloballyPaused || !isScreenOn) return
         val container = (application as? MyGoodLockApp)?.container ?: return
-        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_SIDE_PANEL) {
-            sidePanelController?.openPanel()
-        }
+        container.openSidePanelNow(bypassEnabledCheck = false)
     }
 
-    /**
-     * Captures a screenshot via AccessibilityService.takeScreenshot (API 30+),
-     * copies HardwareBuffer -> software ARGB_8888 on Dispatchers.IO, closes the buffer
-     * strictly in finally, saves PNG to Pictures/MyGoodLock, and shows the 5s floating preview.
-     */
     fun captureScreenshot(
         showFloatingPreview: Boolean = true,
         onSuccess: (String) -> Unit,
@@ -420,7 +341,7 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
                                     app.container.screenshotPreviewOverlayController.show(
                                         saved = saved,
                                         thumbnail = thumb,
-                                        useAccessibilityOverlay = true,
+                                        useAccessibilityOverlay = !OverlayHostService.safeCanDrawOverlays(this@MyGoodLockAccessibilityService),
                                     )
                                 } else {
                                     thumb?.recycle()
@@ -469,15 +390,15 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
         if (isShutDown) return
         isShutDown = true
         unregisterScreenReceiverIfNeeded()
-        clearAllOverlays()
+        edgeGesturesController?.removeAll()
         serviceOverlayManager?.removeAllWithPrefix("")
         val app = application as? MyGoodLockApp
         app?.container?.serviceRegistry?.unregisterOverlayCleanup("edge_gestures")
-        app?.container?.serviceRegistry?.unregisterOverlayCleanup("side_panel")
         app?.container?.serviceRegistry?.detachAccessibility()
         app?.container?.systemActionExecutor?.release()
         app?.container?.appIconCache?.clear()
         app?.container?.permissionMonitor?.refresh()
+        app?.container?.syncIndependentOverlays()
         serviceScope.cancel()
     }
 
@@ -494,14 +415,8 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
     private data class Snapshot(
         val isPaused: Boolean,
         val edgeEnabled: Boolean,
-        val sidePanelEnabled: Boolean,
-        val guardEnabled: Boolean,
         val gestureConfig: GestureConfig,
-        val sidePanelConfig: SidePanelConfig,
-        val guardConfig: EdgeTouchGuardConfig,
         val bindings: Map<Pair<GestureSide, SwipeType>, GestureBinding>,
         val hiddenPackages: Set<String>,
-        val guardExcludedPackages: Set<String>,
-        val sidePanelItems: List<SidePanelItemEntity>,
     )
 }

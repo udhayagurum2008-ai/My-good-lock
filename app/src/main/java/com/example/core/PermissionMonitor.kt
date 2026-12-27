@@ -114,14 +114,14 @@ class PermissionMonitor(
                 id = PermissionId.LOCAL_NETWORK,
                 isGranted = current[PermissionId.LOCAL_NETWORK] == true,
                 statusText = when {
-                    !localNetRequired -> "LAN ready"
+                    !localNetRequired -> "Not needed (API 36)"
                     current[PermissionId.LOCAL_NETWORK] == true -> "Granted"
                     else -> "Optional"
                 },
                 usedBySummary = if (localNetRequired) {
                     "Android 17+ runtime permission for Local Wi-Fi QR Share LAN server (zero external calls)."
                 } else {
-                    "Used solely for local Wi-Fi QR Share ServerSocket (zero external calls)."
+                    "Not declared or requested on targetSdk 36. Local Wi-Fi QR Share uses LAN sockets only (zero external calls)."
                 },
                 requiresRuntimePrompt = localNetRequired,
                 actionLabel = when {
@@ -202,7 +202,7 @@ class PermissionMonitor(
     }
 
     fun isAccessibilityEnabled(): Boolean {
-        return runCatching {
+        return try {
             val expected = ComponentName(context, MyGoodLockAccessibilityService::class.java)
             val enabledList = Settings.Secure.getString(
                 context.contentResolver,
@@ -211,30 +211,47 @@ class PermissionMonitor(
             enabledList.split(':').any { raw ->
                 ComponentName.unflattenFromString(raw) == expected
             }
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("PermissionMonitor", "isAccessibilityEnabled failed", t)
+            false
+        }
     }
 
     fun isNotificationListenerEnabled(): Boolean {
-        return runCatching {
+        return try {
             NotificationManagerCompat
                 .getEnabledListenerPackages(context)
                 .contains(context.packageName)
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("PermissionMonitor", "isNotificationListenerEnabled failed", t)
+            false
+        }
     }
 
-    fun isOverlayGranted(): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+    fun isOverlayGranted(): Boolean = try {
+        Settings.canDrawOverlays(context)
+    } catch (t: Throwable) {
+        AppLog.w("PermissionMonitor", "isOverlayGranted failed", t)
+        false
+    }
 
     fun isDndPolicyGranted(): Boolean {
-        return runCatching {
+        return try {
             context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("PermissionMonitor", "isDndPolicyGranted failed", t)
+            false
+        }
     }
 
     fun isIgnoringBatteryOptimizations(): Boolean {
-        return runCatching {
+        return try {
             context.getSystemService(PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(context.packageName) == true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            AppLog.w("PermissionMonitor", "isIgnoringBatteryOptimizations failed", t)
+            false
+        }
     }
 
     fun openSettingsFor(permissionId: PermissionId): Boolean {

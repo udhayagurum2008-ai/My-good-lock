@@ -111,7 +111,7 @@ class SidePanelStateMachine(
     }
 
     companion object {
-        const val DEFAULT_TRANSITION_COOLDOWN_MS = 250L
+        const val DEFAULT_TRANSITION_COOLDOWN_MS = 300L
         const val DEFAULT_OUTSIDE_DISMISS_COOLDOWN_MS = 300L
     }
 }

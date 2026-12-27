@@ -24,6 +24,7 @@ class PauseAllManager(
     private val onPersistPaused: (suspend (Boolean) -> Unit)? = null,
     private val onReadPaused: (suspend () -> Boolean)? = null,
     private val onRefreshTiles: (() -> Unit)? = null,
+    private val onPauseStateChanged: ((Boolean) -> Unit)? = null,
 ) {
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
@@ -53,6 +54,7 @@ class PauseAllManager(
         if (!paused) {
             serviceRegistry.notifyResumed()
         }
+        onPauseStateChanged?.invoke(paused)
         syncSafetyNotification(isPaused = paused)
         requestTileRefresh()
     }
@@ -106,8 +108,10 @@ class PauseAllManager(
             LockScreenTileService::class.java,
         )
         tileClasses.forEach { cls ->
-            runCatching {
+            try {
                 TileService.requestListeningState(ctx, ComponentName(ctx, cls))
+            } catch (t: Throwable) {
+                AppLog.w("PauseAllManager", "requestListeningState failed for ${cls.simpleName}", t)
             }
         }
     }

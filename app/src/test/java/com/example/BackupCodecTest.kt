@@ -56,8 +56,8 @@ class BackupCodecTest {
                 side = GestureSide.LEFT,
                 verticalPositionPercent = 0.6f,
                 tabHeightDp = 120f,
-                tabWidthDp = 3f,
-                transparencyPercent = 1.0f,
+                tabWidthDp = 6f,
+                transparencyPercent = 0.65f,
                 tabColorHex = 0xFFFFFFFFL,
                 showTab = false,
             ),
@@ -256,7 +256,7 @@ class BackupCodecTest {
             put("preferences", JSONObject().apply {
                 put("sidePanelConfig", JSONObject().apply {
                     put("side", "RIGHT")
-                    put("transparencyPercent", 1.5) // clamped to 1.0 (invisible)
+                    put("transparencyPercent", 1.5) // clamped to 0.65 (min 35% visible alpha)
                 })
             })
         }.toString()
@@ -264,8 +264,9 @@ class BackupCodecTest {
         val sp = requireNotNull(decoded.sidePanelConfig)
         assertTrue(sp.showTab)
         assertEquals(0xFF4FD1C5L, sp.tabColorHex)
+        assertEquals(96f, sp.tabHeightDp, 0.001f)
         assertEquals(5f, sp.tabWidthDp, 0.001f)
-        assertEquals(1.0f, sp.transparencyPercent, 0.001f)
+        assertEquals(SidePanelConfig.MAX_TRANSPARENCY, sp.transparencyPercent, 0.001f)
     }
 
     @Test(expected = IllegalArgumentException::class)

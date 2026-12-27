@@ -14,9 +14,15 @@ class SidePanelStateMachineTest {
 
     private fun newMachine() = SidePanelStateMachine(
         clockMs = { nowMs },
-        transitionCooldownMs = 250L,
-        outsideDismissCooldownMs = 300L,
+        transitionCooldownMs = SidePanelStateMachine.DEFAULT_TRANSITION_COOLDOWN_MS,
+        outsideDismissCooldownMs = SidePanelStateMachine.DEFAULT_OUTSIDE_DISMISS_COOLDOWN_MS,
     )
+
+    @Test
+    fun `defaults enforce 300ms transition and outside dismiss cooldown`() {
+        assertEquals(300L, SidePanelStateMachine.DEFAULT_TRANSITION_COOLDOWN_MS)
+        assertEquals(300L, SidePanelStateMachine.DEFAULT_OUTSIDE_DISMISS_COOLDOWN_MS)
+    }
 
     @Test
     fun `rapid double tap cannot open twice or immediately close`() {
@@ -61,13 +67,13 @@ class SidePanelStateMachineTest {
     }
 
     @Test
-    fun `non-forced close respects 250ms transition cooldown while forced close bypasses it`() {
+    fun `non-forced close respects 300ms transition cooldown while forced close bypasses it`() {
         val sm = newMachine()
         val gen = requireNotNull(sm.beginOpen())
         assertTrue(sm.markOpen(gen))
 
-        // Immediately after opening (50ms), non-forced close is ignored
-        nowMs += 50L
+        // Immediately after opening (299ms), non-forced close is ignored
+        nowMs += 299L
         assertNull(sm.beginClose(force = false))
         assertEquals(SidePanelStateMachine.State.OPEN, sm.state)
 
@@ -80,14 +86,14 @@ class SidePanelStateMachineTest {
         // Duplicate close while CLOSING is ignored
         assertNull(sm.beginClose(force = true))
 
-        // Complete close -> rapid re-open within 250ms is blocked
+        // Complete close -> rapid re-open within 300ms is blocked
         sm.markClosed(closeGen)
         assertEquals(SidePanelStateMachine.State.CLOSED, sm.state)
-        nowMs += 100L
+        nowMs += 299L
         assertNull(sm.beginOpen())
 
-        // After 250ms cooldown expires, opening works again
-        nowMs += 150L
+        // After 300ms cooldown expires, opening works again
+        nowMs += 1L
         assertNotNull(sm.beginOpen())
     }
 
@@ -125,7 +131,6 @@ class SidePanelStateMachineTest {
         assertEquals(SidePanelStateMachine.State.CLOSED, sm.state)
         assertFalse(sm.isOpenOrOpening)
         assertFalse(sm.markOpen(openGen))
-        // Immediately openable after shutdown reset (no stale cooldown stuck)
         assertNotNull(sm.beginOpen())
     }
 }
