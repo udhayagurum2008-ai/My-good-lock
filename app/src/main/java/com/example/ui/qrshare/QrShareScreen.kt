@@ -82,12 +82,30 @@ fun QrShareScreen(
     val statusColors = LocalStatusColors.current
     val status by server.status.collectAsStateWithLifecycle()
     var stopAfterOneDownload by remember { mutableStateOf(true) }
+    var pendingShareUri by remember { mutableStateOf<Uri?>(null) }
+
+    val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val uri = pendingShareUri
+        pendingShareUri = null
+        if (granted && uri != null) {
+            server.start(fileUri = uri, stopAfterFirstDownload = stopAfterOneDownload)
+        } else if (!granted) {
+            onFeedback("Local Network permission is needed on Android 17 to share over Wi-Fi.")
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) {
-            server.start(fileUri = uri, stopAfterFirstDownload = stopAfterOneDownload)
+            if (server.requiresLocalNetworkPermission() && !server.hasLocalNetworkPermission()) {
+                pendingShareUri = uri
+                localNetworkPermissionLauncher.launch(com.example.core.PermissionMonitor.LOCAL_NETWORK_PERMISSION)
+            } else {
+                server.start(fileUri = uri, stopAfterFirstDownload = stopAfterOneDownload)
+            }
         }
     }
 
@@ -263,6 +281,7 @@ fun QrShareScreen(
                                             Image(
                                                 bitmap = qrBitmap,
                                                 contentDescription = "QR code for ${s.fileName}",
+                                                filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }

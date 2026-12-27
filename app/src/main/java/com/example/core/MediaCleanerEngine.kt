@@ -1,7 +1,9 @@
 package com.example.core
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -10,8 +12,6 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 data class ScannedMediaItem(
@@ -21,6 +21,7 @@ data class ScannedMediaItem(
     val mimeType: String,
     val sha256: String? = null,
     val canDeleteViaSaf: Boolean = false,
+    val isMediaStoreItem: Boolean = false,
 )
 
 data class DuplicateGroup(
@@ -40,11 +41,30 @@ data class CompressionResult(
 )
 
 /**
- * Zero-broad-permission duplicate media scanner and local image compressor.
- * Uses Android's SAF OpenDocumentTree (deletable via DocumentsContract.deleteDocument)
- * and Android Photo Picker (compression or read-only duplicate preview).
+ * Duplicate media scanner & OOM-safe image compressor.
+ * Supports:
+ * - Two-pass MediaStore gallery scan (deleted strictly via MediaStore.createDeleteRequest)
+ * - Zero-permission SAF OpenDocumentTree scan
+ * - Zero-permission Android Photo Picker read-only check
+ * Stage 1: groups by exact SIZE. Stage 2: fast partial SHA-256 (first 64KB + last 64KB).
  */
 class MediaCleanerEngine(private val context: Context) {
+
+    suspend fun scanMediaStore(
+        onProgress: (String) -> Unit,
+    ): List<DuplicateGroup> = withContext(Dispatchers.IO) {
+        onProgress("Scanning gallery index (Stage 1: exact size)…")
+        val collected = mutableListOf<ScannedMediaItem>()
+        collectMediaStoreCollection(
+            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            out = collected,
+        )
+        collectMediaStoreCollection(
+            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            out = collected,
+        )
+        findDuplicates(collected, onProgress)
+    }
 
     suspend fun scanSafTree(
         treeUri: Uri,
@@ -64,6 +84,46 @@ class MediaCleanerEngine(private val context: Context) {
         onProgress("Reading ${uris.size} selected item(s)…")
         val items = uris.mapNotNull { uri -> queryOpenableMeta(uri, canDelete = false) }
         findDuplicates(items, onProgress)
+    }
+
+    private fun collectMediaStoreCollection(
+        collection: Uri,
+        out: MutableList<ScannedMediaItem>,
+    ) {
+        if (out.size >= MAX_FILES_PER_SCAN) return
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.MIME_TYPE,
+        )
+        val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+        runCatching {
+            context.contentResolver.query(collection, projection, null, null, sortOrder)?.use { c ->
+                val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
+                val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeIdx = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                while (c.moveToNext() && out.size < MAX_FILES_PER_SCAN) {
+                    val id = if (idIdx >= 0) c.getLong(idIdx) else continue
+                    val size = if (sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else -1L
+                    if (size <= 0L) continue
+                    val name = if (nameIdx >= 0 && !c.isNull(nameIdx)) c.getString(nameIdx) else "media_$id"
+                    val mime = if (mimeIdx >= 0 && !c.isNull(mimeIdx)) c.getString(mimeIdx) else "application/octet-stream"
+                    val itemUri = ContentUris.withAppendedId(collection, id)
+                    out.add(
+                        ScannedMediaItem(
+                            uri = itemUri,
+                            name = name,
+                            sizeBytes = size,
+                            mimeType = mime,
+                            canDeleteViaSaf = false,
+                            isMediaStoreItem = true,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     private fun walkSafFolder(
@@ -103,6 +163,7 @@ class MediaCleanerEngine(private val context: Context) {
                                 sizeBytes = size,
                                 mimeType = mime,
                                 canDeleteViaSaf = true,
+                                isMediaStoreItem = false,
                             ),
                         )
                     }
@@ -115,42 +176,34 @@ class MediaCleanerEngine(private val context: Context) {
         items: List<ScannedMediaItem>,
         onProgress: (String) -> Unit,
     ): List<DuplicateGroup> {
-        val sizeBuckets = items.groupBy { it.sizeBytes }.filter { it.key > 0 && it.value.size > 1 }
-        if (sizeBuckets.isEmpty()) return emptyList()
+        val collisionCount = items
+            .filter { it.sizeBytes > 0L }
+            .groupBy { it.sizeBytes }
+            .count { it.value.size > 1 }
+        if (collisionCount == 0) return emptyList()
 
-        val candidates = sizeBuckets.values.flatten()
-        onProgress("Hashing ${candidates.size} size-matched file(s) with SHA-256…")
-
-        val hashed = candidates.mapNotNull { item ->
-            val hash = computeSha256(item.uri) ?: return@mapNotNull null
-            item.copy(sha256 = hash)
+        onProgress("Stage 2: partial SHA-256 on $collisionCount size-collision group(s)…")
+        val candidates = items.map { DuplicateGrouper.Candidate(it, it.sizeBytes, it.name) }
+        val grouped = DuplicateGrouper.groupDuplicates(candidates) { candidate ->
+            DuplicateGrouper.computePartialSha256(
+                sizeBytes = candidate.sizeBytes,
+                openFirst = { context.contentResolver.openInputStream(candidate.key.uri) },
+                openForTail = { context.contentResolver.openInputStream(candidate.key.uri) },
+            )
         }
-
-        return hashed
-            .groupBy { it.sha256!! }
-            .filter { it.value.size > 1 }
-            .map { (hash, groupItems) ->
-                DuplicateGroup(
-                    sha256 = hash,
-                    sizeBytes = groupItems.first().sizeBytes,
-                    items = groupItems.sortedBy { it.name.lowercase() },
-                )
-            }
-            .sortedByDescending { it.reclaimableBytes }
+        return grouped.map { g ->
+            DuplicateGroup(
+                sha256 = g.hash,
+                sizeBytes = g.sizeBytes,
+                items = g.items.map { it.key.copy(sha256 = g.hash) },
+            )
+        }
     }
 
-    private fun computeSha256(uri: Uri): String? {
+    fun buildMediaStoreDeleteIntentSender(uris: List<Uri>): IntentSender? {
+        if (uris.isEmpty()) return null
         return runCatching {
-            val md = MessageDigest.getInstance("SHA-256")
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val read = stream.read(buf)
-                    if (read <= 0) break
-                    md.update(buf, 0, read)
-                }
-            } ?: return null
-            md.digest().joinToString("") { "%02x".format(it) }
+            MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
         }.getOrNull()
     }
 
@@ -166,14 +219,40 @@ class MediaCleanerEngine(private val context: Context) {
         deleted to failed
     }
 
+    /**
+     * OOM-safe two-pass decode (inJustDecodeBounds + inSampleSize) streaming JPEG straight
+     * into MediaStore. NEVER deletes the original photo.
+     */
     suspend fun compressImageToPictures(
         sourceUri: Uri,
         qualityPercent: Int,
         maxDimensionPx: Int?,
     ): CompressionResult? = withContext(Dispatchers.IO) {
         val meta = queryOpenableMeta(sourceUri, canDelete = false) ?: return@withContext null
+        val targetCap = maxDimensionPx ?: 4096
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching {
+            context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+        var sampleSize = 1
+        while (
+            bounds.outWidth / sampleSize > targetCap * 2 ||
+            bounds.outHeight / sampleSize > targetCap * 2
+        ) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val decoded = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return@withContext null
 
         val scaled = if (maxDimensionPx != null && maxOf(decoded.width, decoded.height) > maxDimensionPx) {
@@ -187,13 +266,8 @@ class MediaCleanerEngine(private val context: Context) {
             decoded
         }
 
-        val baos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, qualityPercent.coerceIn(30, 95), baos)
-        val compressedBytes = baos.toByteArray()
-        scaled.recycle()
-
         val baseName = meta.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val displayName = "${baseName}_compressed_${System.currentTimeMillis() % 10000}.jpg"
+        val displayName = "${baseName}_compressed_${System.currentTimeMillis() % 100000}.jpg"
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -201,29 +275,45 @@ class MediaCleanerEngine(private val context: Context) {
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return@withContext null
+        if (uri == null) {
+            scaled.recycle()
+            return@withContext null
+        }
 
-        val written = runCatching {
+        val writtenOk = runCatching {
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(compressedBytes)
-            }
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            context.contentResolver.update(uri, values, null, null)
-            true
+                scaled.compress(Bitmap.CompressFormat.JPEG, qualityPercent.coerceIn(30, 95), out)
+            } == true
         }.getOrDefault(false)
+        scaled.recycle()
 
-        if (!written) {
+        if (!writtenOk) {
             runCatching { context.contentResolver.delete(uri, null, null) }
             return@withContext null
         }
 
+        values.clear()
+        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        runCatching { context.contentResolver.update(uri, values, null, null) }
+
+        val compressedBytes = queryFileSize(uri)
         CompressionResult(
             originalBytes = meta.sizeBytes.coerceAtLeast(0L),
-            compressedBytes = compressedBytes.size.toLong(),
+            compressedBytes = compressedBytes,
             savedDisplayName = displayName,
             outputUri = uri,
         )
+    }
+
+    private fun queryFileSize(uri: Uri): Long {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val si = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (si >= 0 && !c.isNull(si)) c.getLong(si) else 0L
+                } else 0L
+            } ?: 0L
+        }.getOrDefault(0L)
     }
 
     private fun queryOpenableMeta(uri: Uri, canDelete: Boolean): ScannedMediaItem? {
@@ -251,6 +341,6 @@ class MediaCleanerEngine(private val context: Context) {
     }
 
     companion object {
-        private const val MAX_FILES_PER_SCAN = 1_500
+        private const val MAX_FILES_PER_SCAN = 2_000
     }
 }

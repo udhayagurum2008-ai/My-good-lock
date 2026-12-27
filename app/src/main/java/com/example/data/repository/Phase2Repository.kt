@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import androidx.core.graphics.drawable.toBitmap
+import com.example.core.NotificationDeduplicator
+import com.example.core.WakeAttributionEngine
 import com.example.data.local.EdgeGlowAppDao
 import com.example.data.local.EdgeGlowAppEntity
 import com.example.data.local.ExcludedNotificationAppDao
@@ -26,6 +28,8 @@ class Phase2Repository(
     private val edgeGlowAppDao: EdgeGlowAppDao,
     private val phoneLogDao: PhoneLogDao,
 ) {
+    private val deduplicator = NotificationDeduplicator()
+
     val notificationHistory: Flow<List<NotificationHistoryEntity>> =
         notificationHistoryDao.observeRecent()
 
@@ -45,8 +49,20 @@ class Phase2Repository(
         text: String,
         postedAt: Long,
         retentionDays: Int,
-    ) {
-        if (packageName == context.packageName) return
+        hasProgress: Boolean = false,
+    ): Boolean {
+        if (packageName == context.packageName) return false
+        if (!deduplicator.shouldRecord(
+                notificationKey = notificationKey,
+                packageName = packageName,
+                title = title,
+                text = text,
+                postedAtMs = postedAt,
+                hasProgress = hasProgress,
+            )
+        ) {
+            return false
+        }
         val label = resolveAppLabel(packageName)
         notificationHistoryDao.insert(
             NotificationHistoryEntity(
@@ -59,6 +75,7 @@ class Phase2Repository(
             ),
         )
         pruneOldEntries(retentionDays)
+        return true
     }
 
     suspend fun markNotificationDismissed(notificationKey: String) {
@@ -73,6 +90,7 @@ class Phase2Repository(
     }
 
     suspend fun clearAllNotifications() {
+        deduplicator.clear()
         notificationHistoryDao.clearAll()
     }
 
@@ -129,7 +147,12 @@ class Phase2Repository(
     ) {
         val now = System.currentTimeMillis()
         val likelyCause = if (eventType == PhoneLogEventTypes.SCREEN_ON) {
-            inferLikelyWakeCause(now)
+            val recent = phoneLogDao.getRecentSince(now - WakeAttributionEngine.DEFAULT_LOOKBACK_MS)
+            WakeAttributionEngine.attributeWake(
+                screenOnTimestampMs = now,
+                recentEvents = recent,
+                lookbackMs = WakeAttributionEngine.DEFAULT_LOOKBACK_MS,
+            )
         } else {
             null
         }
@@ -143,34 +166,6 @@ class Phase2Repository(
                 timestamp = now,
             ),
         )
-    }
-
-    /**
-     * Heuristic only — always phrased probabilistically, never claiming certainty.
-     */
-    private suspend fun inferLikelyWakeCause(nowMs: Long): String {
-        val recent = phoneLogDao.getRecentSince(nowMs - 8_000L)
-        val latestNotif = recent.firstOrNull { it.eventType == PhoneLogEventTypes.NOTIFICATION }
-        if (latestNotif != null) {
-            val who = latestNotif.appLabel ?: "an app"
-            return "Likely: Notification from $who"
-        }
-        val latestPower = recent.firstOrNull {
-            it.eventType == PhoneLogEventTypes.CHARGER_CONNECTED ||
-                it.eventType == PhoneLogEventTypes.CHARGER_DISCONNECTED
-        }
-        if (latestPower != null) {
-            return if (latestPower.eventType == PhoneLogEventTypes.CHARGER_CONNECTED) {
-                "Likely: Charger plugged in"
-            } else {
-                "Likely: Charger unplugged"
-            }
-        }
-        val latestRinger = recent.firstOrNull { it.eventType == PhoneLogEventTypes.RINGER_CHANGED }
-        if (latestRinger != null) {
-            return "Likely: Ringer mode change"
-        }
-        return "Likely: Unknown / Manual wake"
     }
 
     suspend fun clearPhoneLog() {
@@ -194,12 +189,15 @@ class Phase2Repository(
     }
 
     suspend fun extractDominantIconColor(packageName: String): Int? = withContext(Dispatchers.IO) {
-        runCatching {
+        var scaled: Bitmap? = null
+        try {
             val drawable = context.packageManager.getApplicationIcon(packageName)
             val bmp: Bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                Bitmap.createScaledBitmap(drawable.bitmap, 16, 16, true)
+                Bitmap.createScaledBitmap(drawable.bitmap, 16, 16, true).also {
+                    if (it != drawable.bitmap) scaled = it
+                }
             } else {
-                drawable.toBitmap(16, 16)
+                drawable.toBitmap(16, 16).also { scaled = it }
             }
             var rSum = 0L
             var gSum = 0L
@@ -212,7 +210,6 @@ class Phase2Repository(
                     val r = Color.red(pixel)
                     val g = Color.green(pixel)
                     val b = Color.blue(pixel)
-                    // Skip near-white or near-black background pixels
                     val max = maxOf(r, g, b)
                     val min = minOf(r, g, b)
                     if (max < 35 || (min > 225 && max - min < 15)) continue
@@ -224,7 +221,11 @@ class Phase2Repository(
             }
             if (count == 0L) null
             else Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            scaled?.recycle()
+        }
     }
 
     companion object {

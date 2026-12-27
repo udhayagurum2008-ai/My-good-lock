@@ -21,8 +21,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SoundModeProfileEntity::class,
         SoundSnapshotEntity::class,
         EdgeTouchGuardAppEntity::class,
+        ModuleFaultLogEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -38,6 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun soundModeProfileDao(): SoundModeProfileDao
     abstract fun soundSnapshotDao(): SoundSnapshotDao
     abstract fun edgeTouchGuardAppDao(): EdgeTouchGuardAppDao
+    abstract fun moduleFaultLogDao(): ModuleFaultLogDao
 
     companion object {
         const val DB_NAME = "my_good_lock.db"
@@ -198,7 +200,37 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        /**
+         * v4 -> v5 migration. Adds local fault-boundary audit log table without touching user data.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `module_fault_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `moduleId` TEXT NOT NULL,
+                        `errorType` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_module_fault_logs_timestamp` ON `module_fault_logs` (`timestamp`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_module_fault_logs_moduleId` ON `module_fault_logs` (`moduleId`)",
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+        )
 
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(

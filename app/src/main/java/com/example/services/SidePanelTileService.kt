@@ -1,12 +1,14 @@
 package com.example.services
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
+import com.example.MainActivity
 import com.example.MyGoodLockApp
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +44,11 @@ class SidePanelTileService : TileService() {
                 }
                 acc == null -> {
                     Toast.makeText(this@SidePanelTileService, "Turn on Accessibility service first.", Toast.LENGTH_SHORT).show()
+                    TileServiceCompat.startActivityAndCollapseCompat(
+                        this@SidePanelTileService,
+                        Intent(this@SidePanelTileService, MainActivity::class.java),
+                        requestCode = 203,
+                    )
                     renderTile()
                 }
                 else -> {
@@ -50,6 +57,7 @@ class SidePanelTileService : TileService() {
                             acc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
                         }
                     }
+                    mainHandler.removeCallbacksAndMessages(null)
                     mainHandler.postDelayed({ acc.openSidePanelNow() }, 240L)
                 }
             }
@@ -80,6 +88,7 @@ class SidePanelTileService : TileService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         tileScope.cancel()
         super.onDestroy()
     }

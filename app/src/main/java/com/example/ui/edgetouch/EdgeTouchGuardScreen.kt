@@ -220,6 +220,8 @@ fun EdgeTouchGuardScreen(
                         ) {
                             Text("Strip size & position", style = MaterialTheme.typography.titleMedium)
 
+                            EdgeTouchGuardPreviewCard(config = state.config)
+
                             LabeledSlider(
                                 label = "Strip width",
                                 valueText = "${state.config.stripWidthDp.roundToInt()} dp",
@@ -384,5 +386,76 @@ private fun LabeledSlider(
             Text(valueText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = range)
+    }
+}
+
+@Composable
+private fun EdgeTouchGuardPreviewCard(config: EdgeTouchGuardConfig) {
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val screenBg = MaterialTheme.colorScheme.background
+    val tintFill = MaterialTheme.colorScheme.primary.copy(alpha = if (config.showDebugTint) 0.42f else 0.24f)
+    val tintStroke = MaterialTheme.colorScheme.primary.copy(alpha = if (config.showDebugTint) 0.95f else 0.65f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .width(124.dp)
+                .size(width = 124.dp, height = 216.dp),
+        ) {
+            val cr = androidx.compose.ui.geometry.CornerRadius(24f, 24f)
+            drawRoundRect(color = screenBg, cornerRadius = cr)
+            drawRoundRect(
+                color = outlineColor,
+                cornerRadius = cr,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
+            )
+            // Tiny top camera notch hint
+            drawCircle(
+                color = outlineColor,
+                radius = 4f,
+                center = androidx.compose.ui.geometry.Offset(size.width / 2f, 14f),
+            )
+
+            val stripH = size.height * config.heightPercent.coerceIn(0.25f, 1f)
+            val stripW = (config.stripWidthDp / 28f * 26f).coerceIn(5f, 26f)
+            val topY = (size.height * config.verticalPositionPercent.coerceIn(0.15f, 0.85f) - stripH / 2f)
+                .coerceIn(6f, size.height - stripH - 6f)
+
+            if (config.leftEnabled) {
+                drawRoundRect(
+                    color = tintFill,
+                    topLeft = androidx.compose.ui.geometry.Offset(3f, topY),
+                    size = androidx.compose.ui.geometry.Size(stripW, stripH),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                )
+                drawRoundRect(
+                    color = tintStroke,
+                    topLeft = androidx.compose.ui.geometry.Offset(3f, topY),
+                    size = androidx.compose.ui.geometry.Size(stripW, stripH),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f),
+                )
+            }
+            if (config.rightEnabled) {
+                drawRoundRect(
+                    color = tintFill,
+                    topLeft = androidx.compose.ui.geometry.Offset(size.width - stripW - 3f, topY),
+                    size = androidx.compose.ui.geometry.Size(stripW, stripH),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                )
+                drawRoundRect(
+                    color = tintStroke,
+                    topLeft = androidx.compose.ui.geometry.Offset(size.width - stripW - 3f, topY),
+                    size = androidx.compose.ui.geometry.Size(stripW, stripH),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f),
+                )
+            }
+        }
     }
 }

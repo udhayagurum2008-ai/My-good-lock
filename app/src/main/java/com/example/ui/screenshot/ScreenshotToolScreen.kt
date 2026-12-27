@@ -81,6 +81,8 @@ fun ScreenshotToolScreen(
     viewModel: ScreenshotViewModel,
     onBack: () -> Unit,
     onOpenPermissions: () -> Unit,
+    pendingAction: Pair<String, String>? = null,
+    onConsumePendingAction: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val statusColors = LocalStatusColors.current
@@ -98,6 +100,27 @@ fun ScreenshotToolScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction ?: return@LaunchedEffect
+        val parsedUri = runCatching { android.net.Uri.parse(action.second) }.getOrNull()
+        onConsumePendingAction()
+        if (parsedUri != null) {
+            when (action.first) {
+                com.example.MainActivity.EXTRA_OPEN_SCREENSHOT_CROP_URI -> {
+                    viewModel.startCropByUri(parsedUri)
+                }
+                com.example.MainActivity.EXTRA_OPEN_SCREENSHOT_DELETE_URI -> {
+                    val sender = viewModel.buildDeleteIntentSender(parsedUri)
+                    if (sender != null) {
+                        deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                    } else {
+                        viewModel.deleteDirectlyFallback(parsedUri)
+                    }
+                }
+            }
         }
     }
 
@@ -339,7 +362,7 @@ fun ScreenshotToolScreen(
                         FilledTonalButton(
                             onClick = {
                                 val share = Intent.createChooser(
-                                    viewModel.buildShareIntent(shot.uri),
+                                    viewModel.buildShareIntent(shot.uri, shot.displayName),
                                     "Share screenshot",
                                 )
                                 runCatching { context.startActivity(share) }

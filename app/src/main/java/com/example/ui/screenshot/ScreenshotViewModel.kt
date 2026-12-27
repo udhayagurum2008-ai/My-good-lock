@@ -127,7 +127,8 @@ class ScreenshotViewModel(private val container: AppContainer) : ViewModel() {
         selectedPreview.value = null
     }
 
-    fun buildShareIntent(uri: Uri): Intent = container.screenshotHelper.buildShareIntent(uri)
+    fun buildShareIntent(uri: Uri, displayName: String? = null): Intent =
+        container.screenshotHelper.buildShareIntent(uri, displayName)
 
     fun buildDeleteIntentSender(uri: Uri): IntentSender? =
         container.screenshotHelper.buildDeleteIntentSender(uri)
@@ -159,14 +160,31 @@ class ScreenshotViewModel(private val container: AppContainer) : ViewModel() {
                 _events.tryEmit("Could not load screenshot for cropping.")
                 return@launch
             }
+            cropBitmap.value?.let { old -> if (!old.isRecycled) old.recycle() }
             cropBitmap.value = bitmap
             cropTarget.value = item
         }
     }
 
+    fun startCropByUri(uri: Uri) {
+        val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "screenshot.png"
+        val stub = SavedScreenshot(
+            id = System.currentTimeMillis(),
+            uri = uri,
+            displayName = displayName,
+            dateAddedSeconds = System.currentTimeMillis() / 1000L,
+            sizeBytes = 0L,
+            width = 0,
+            height = 0,
+        )
+        startCrop(stub)
+    }
+
     fun cancelCrop() {
+        val old = cropBitmap.value
         cropTarget.value = null
         cropBitmap.value = null
+        if (old != null && !old.isRecycled) old.recycle()
     }
 
     fun saveCroppedRegion(
@@ -190,10 +208,11 @@ class ScreenshotViewModel(private val container: AppContainer) : ViewModel() {
                 return@launch
             }
             val saved = container.screenshotHelper.saveBitmap(cropped, prefix = "MGL_CROP")
-            if (cropped != source) cropped.recycle()
+            if (cropped != source && !cropped.isRecycled) cropped.recycle()
             isSavingCrop.value = false
             cropTarget.value = null
             cropBitmap.value = null
+            if (!source.isRecycled) source.recycle()
             if (saved != null) {
                 _events.tryEmit("Cropped copy saved to Pictures/MyGoodLock.")
                 refreshGallery()
@@ -201,6 +220,12 @@ class ScreenshotViewModel(private val container: AppContainer) : ViewModel() {
                 _events.tryEmit("Failed to save cropped copy.")
             }
         }
+    }
+
+    override fun onCleared() {
+        cropBitmap.value?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() }
+        cropBitmap.value = null
+        super.onCleared()
     }
 
     suspend fun loadThumbnail(uri: Uri): Bitmap? {

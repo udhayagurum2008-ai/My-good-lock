@@ -48,8 +48,8 @@ class PermissionMonitor(
             PermissionId.OVERLAY to isOverlayGranted(),
             PermissionId.POST_NOTIFICATIONS to isPostNotificationsGranted(),
             PermissionId.DND_POLICY to isDndPolicyGranted(),
-            PermissionId.MEDIA_ACCESS to true, // Zero-permission SAF & Photo Picker
-            PermissionId.LOCAL_NETWORK to true, // Install-time INTERNET strictly for LAN ServerSocket
+            PermissionId.MEDIA_ACCESS to true, // SAF & Photo Picker work zero-permission; MediaStore scan asks just-in-time
+            PermissionId.LOCAL_NETWORK to isLocalNetworkGranted(),
             PermissionId.BIOMETRICS to bioReady,
             PermissionId.BATTERY_UNRESTRICTED to isIgnoringBatteryOptimizations(),
         )
@@ -62,6 +62,7 @@ class PermissionMonitor(
     fun buildStatusList(): List<PermissionStatusItem> {
         val current = _statuses.value
         val (bioReady, bioLabel) = deviceCapabilities.checkBiometrics()
+        val localNetRequired = requiresLocalNetworkRuntimePermission()
 
         return listOf(
             PermissionStatusItem(
@@ -110,6 +111,28 @@ class PermissionMonitor(
                 isOptional = true,
             ),
             PermissionStatusItem(
+                id = PermissionId.LOCAL_NETWORK,
+                isGranted = current[PermissionId.LOCAL_NETWORK] == true,
+                statusText = when {
+                    !localNetRequired -> "LAN ready"
+                    current[PermissionId.LOCAL_NETWORK] == true -> "Granted"
+                    else -> "Optional"
+                },
+                usedBySummary = if (localNetRequired) {
+                    "Android 17+ runtime permission for Local Wi-Fi QR Share LAN server (zero external calls)."
+                } else {
+                    "Used solely for local Wi-Fi QR Share ServerSocket (zero external calls)."
+                },
+                requiresRuntimePrompt = localNetRequired,
+                actionLabel = when {
+                    !localNetRequired -> "Info"
+                    current[PermissionId.LOCAL_NETWORK] == true -> "Manage"
+                    else -> "Allow"
+                },
+                isOptional = true,
+                isSystemConfigurable = localNetRequired,
+            ),
+            PermissionStatusItem(
                 id = PermissionId.BIOMETRICS,
                 isGranted = bioReady,
                 statusText = bioLabel,
@@ -130,18 +153,8 @@ class PermissionMonitor(
             PermissionStatusItem(
                 id = PermissionId.MEDIA_ACCESS,
                 isGranted = true,
-                statusText = "Zero-perm",
-                usedBySummary = "Uses zero-permission SAF & Photo Picker (no broad media permission requested).",
-                requiresRuntimePrompt = false,
-                actionLabel = "Info",
-                isOptional = true,
-                isSystemConfigurable = false,
-            ),
-            PermissionStatusItem(
-                id = PermissionId.LOCAL_NETWORK,
-                isGranted = true,
-                statusText = "LAN only",
-                usedBySummary = "INTERNET declared solely for local Wi-Fi QR Share ServerSocket (zero external calls).",
+                statusText = "Just-in-time",
+                usedBySummary = "Screenshots, SAF folder scan & Photo Picker need zero permissions. MediaStore Gallery scan asks only when tapped.",
                 requiresRuntimePrompt = false,
                 actionLabel = "Info",
                 isOptional = true,
@@ -158,6 +171,33 @@ class PermissionMonitor(
             ) == PackageManager.PERMISSION_GRANTED
         } else {
             NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
+
+    fun requiresLocalNetworkRuntimePermission(): Boolean {
+        return Build.VERSION.SDK_INT >= ANDROID_17_API_LEVEL &&
+            context.applicationInfo.targetSdkVersion >= ANDROID_17_API_LEVEL
+    }
+
+    fun isLocalNetworkGranted(): Boolean {
+        if (!requiresLocalNetworkRuntimePermission()) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            LOCAL_NETWORK_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isMediaStoreReadGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_MEDIA_IMAGES,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
         }
     }
 
@@ -229,7 +269,7 @@ class PermissionMonitor(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
             )
-            PermissionId.MEDIA_ACCESS, PermissionId.LOCAL_NETWORK -> listOf(
+            PermissionId.LOCAL_NETWORK, PermissionId.MEDIA_ACCESS -> listOf(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
             )
         }
@@ -262,5 +302,10 @@ class PermissionMonitor(
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    companion object {
+        const val ANDROID_17_API_LEVEL = 37
+        const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }

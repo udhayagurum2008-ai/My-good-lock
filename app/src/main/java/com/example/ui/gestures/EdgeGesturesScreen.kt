@@ -531,11 +531,19 @@ private fun GesturePreviewCanvas(config: GestureConfig) {
             cornerRadius = CornerRadius(24f, 24f),
             style = Stroke(width = 3f),
         )
+        // Phone punch-hole camera dot
+        drawCircle(
+            color = outlineColor,
+            radius = 4f,
+            center = Offset(size.width / 2f, 16f),
+        )
         val heightFrac = (config.heightDp / 680f).coerceIn(0.12f, 0.55f)
         val handleH = size.height * heightFrac
         val handleW = (config.widthDp / 2f).coerceIn(6f, 20f)
         val topY = (size.height * config.verticalPositionPercent - handleH / 2f)
             .coerceIn(12f, size.height - handleH - 12f)
+        val midY = topY + handleH / 2f
+        val guideColor = handleColor.copy(alpha = 0.28f)
 
         if (config.leftEnabled) {
             drawRoundRect(
@@ -544,6 +552,10 @@ private fun GesturePreviewCanvas(config: GestureConfig) {
                 size = Size(handleW, handleH),
                 cornerRadius = CornerRadius(8f, 8f),
             )
+            // Straight, Diagonal Up (~28 deg), Diagonal Down (~28 deg) guides
+            drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 30f, midY), strokeWidth = 2f)
+            drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 28f, midY - 14f), strokeWidth = 2f)
+            drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 28f, midY + 14f), strokeWidth = 2f)
         }
         if (config.rightEnabled) {
             drawRoundRect(
@@ -552,6 +564,9 @@ private fun GesturePreviewCanvas(config: GestureConfig) {
                 size = Size(handleW, handleH),
                 cornerRadius = CornerRadius(8f, 8f),
             )
+            drawLine(guideColor, Offset(size.width - handleW - 6f, midY), Offset(size.width - handleW - 30f, midY), strokeWidth = 2f)
+            drawLine(guideColor, Offset(size.width - handleW - 6f, midY), Offset(size.width - handleW - 28f, midY - 14f), strokeWidth = 2f)
+            drawLine(guideColor, Offset(size.width - handleW - 6f, midY), Offset(size.width - handleW - 28f, midY + 14f), strokeWidth = 2f)
         }
     }
 }

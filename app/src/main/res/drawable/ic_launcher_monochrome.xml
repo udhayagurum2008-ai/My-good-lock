@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome themed icon silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,30 L50,30 Q54,30 54,34 L54,48 Q54,50 52,50 L36,50 Q32,50 32,46 L32,34 Q32,30 34,30 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M60,34 L72,34 Q76,34 76,38 L76,50"
+        android:strokeWidth="5.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32,58 L32,70 Q32,74 36,74 L48,74"
+        android:strokeWidth="5.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M56,54 L72,54 Q76,54 76,58 L76,72 Q76,76 72,76 L58,76 Q54,76 54,72 L54,56 Q54,54 56,54 Z" />
+</vector>

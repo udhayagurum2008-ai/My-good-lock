@@ -1,8 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_mygoodlock_fg_1798300054378"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Interlocking modular-grid + lock-chevron emblem centered inside 66dp safe zone (21..87) -->
+    <!-- Upper-left module tile (Electric Cyan-Teal) -->
+    <path
+        android:fillColor="#4FD1C5"
+        android:pathData="M34,30 L50,30 Q54,30 54,34 L54,48 Q54,50 52,50 L36,50 Q32,50 32,46 L32,34 Q32,30 34,30 Z" />
+    <!-- Upper-right modular chevron / shackle corner (Muted Indigo) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M60,34 L72,34 Q76,34 76,38 L76,50"
+        android:strokeWidth="5.5"
+        android:strokeColor="#818CF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Lower-left interlocking module frame -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32,58 L32,70 Q32,74 36,74 L48,74"
+        android:strokeWidth="5.5"
+        android:strokeColor="#818CF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Core lock-chevron tile (Electric Cyan-Teal) -->
+    <path
+        android:fillColor="#4FD1C5"
+        android:pathData="M56,54 L72,54 Q76,54 76,58 L76,72 Q76,76 72,76 L58,76 Q54,76 54,72 L54,56 Q54,54 56,54 Z" />
+    <!-- Crisp inner keyhole chevron cutout in Obsidian -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M60.5,64 L65,68.5 L70.5,61.5"
+        android:strokeWidth="3.2"
+        android:strokeColor="#0D0F14"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Connecting center micro-diamond node -->
+    <path
+        android:fillColor="#F3F4F6"
+        android:pathData="M54,48 L58.5,52.5 L54,57 L49.5,52.5 Z" />
+</vector>

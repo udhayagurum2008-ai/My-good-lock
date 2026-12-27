@@ -16,10 +16,9 @@ import com.example.data.model.EdgeTouchGuardConfig
 import kotlin.math.roundToInt
 
 /**
- * Places thin bezel strips along the left and/or right screen edges that absorb
- * accidental palm and grip touches.
- * Strictly non-focusable, suspended when screen is off, in landscape (optional),
- * inside excluded apps, or immediately upon Pause all.
+ * Places ultra-thin touch-consuming bezel strips along left and/or right screen edges.
+ * Strictly non-focusable, suspended on screen off, landscape (optional), excluded apps,
+ * or instantaneously upon Pause all.
  */
 class EdgeTouchGuardOverlayController(private val context: Context) {
 
@@ -28,6 +27,7 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
     private var rightStrip: View? = null
     private var lastConfig: EdgeTouchGuardConfig? = null
     private var lastOverlayType: Int = -1
+    private var lastScreenHeightPx: Int = -1
 
     fun updateState(
         enabled: Boolean,
@@ -53,7 +53,9 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
 
-        if (lastConfig == config && lastOverlayType == overlayType &&
+        val screenHeightPx = currentScreenHeightPx()
+
+        if (lastConfig == config && lastOverlayType == overlayType && lastScreenHeightPx == screenHeightPx &&
             (leftStrip != null || !config.leftEnabled) &&
             (rightStrip != null || !config.rightEnabled)
         ) {
@@ -63,12 +65,12 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
         removeAll()
         lastConfig = config
         lastOverlayType = overlayType
+        lastScreenHeightPx = screenHeightPx
 
-        val metrics = context.resources.displayMetrics
         val stripWidthPx = dp(config.stripWidthDp.coerceIn(4f, 28f))
-        val stripHeightPx = (metrics.heightPixels * config.heightPercent.coerceIn(0.25f, 1f)).roundToInt()
+        val stripHeightPx = (screenHeightPx * config.heightPercent.coerceIn(0.25f, 1f)).roundToInt()
         val centerYOffset = ((config.verticalPositionPercent.coerceIn(0.15f, 0.85f) - 0.5f) *
-            metrics.heightPixels).roundToInt()
+            screenHeightPx).roundToInt()
 
         if (config.leftEnabled) {
             leftStrip = attachStrip(
@@ -99,6 +101,7 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
         rightStrip = null
         lastConfig = null
         lastOverlayType = -1
+        lastScreenHeightPx = -1
     }
 
     private fun attachStrip(
@@ -110,15 +113,12 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
         showTint: Boolean,
     ): View? {
         val view = object : View(context) {
-            override fun onTouchEvent(event: MotionEvent?): Boolean {
-                // Consume accidental palm/grip touch along the bezel strip
-                return true
-            }
+            override fun onTouchEvent(event: MotionEvent?): Boolean = true
         }.apply {
             background = if (showTint) {
                 GradientDrawable().apply {
                     setColor(Color.parseColor("#334FD1C5"))
-                    setStroke(dp(1f), Color.parseColor("#994FD1C5"))
+                    setStroke(dp(1f), Color.parseColor("#AA4FD1C5"))
                 }
             } else {
                 null
@@ -143,6 +143,14 @@ class EdgeTouchGuardOverlayController(private val context: Context) {
             true
         }.getOrDefault(false)
         return if (ok) view else null
+    }
+
+    private fun currentScreenHeightPx(): Int {
+        return runCatching {
+            windowManager.currentWindowMetrics.bounds.height()
+        }.getOrElse {
+            context.resources.displayMetrics.heightPixels
+        }
     }
 
     private fun isDeviceLandscape(): Boolean {

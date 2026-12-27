@@ -4,6 +4,20 @@
     <!-- Optional runtime permission (Android 13+) asked only when user enables the safety notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 17 (targetSdk 37+) runtime permission required strictly for local Wi-Fi QR Share LAN ServerSocket -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <!-- Optional just-in-time permissions used ONLY if user chooses the MediaStore Gallery scan in Duplicate Media Cleaner -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!-- Normal install-time permission required by BiometricPrompt / BiometricManager lock in Notification History -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- Special permissions checked in Permission Center; requested only when an active module needs them -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
@@ -13,11 +27,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Scoped package visibility: list launchable apps without QUERY_ALL_PACKAGES -->
+    <!-- Scoped package visibility: list launchable apps & Calculator without QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_CALCULATOR" />
         </intent>
     </queries>
 
@@ -35,7 +53,6 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name"
             android:launchMode="singleTop"
             android:theme="@style/Theme.MyGoodLock"
             android:windowSoftInputMode="adjustResize">
@@ -44,6 +61,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- FileProvider for safe temporary/screenshot content URI sharing -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- One shared Accessibility Service for all modules; canRetrieveWindowContent=false -->
         <service
@@ -59,7 +87,7 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- One shared Notification Listener Service for Phase 2 modules; idle in Phase 1 -->
+        <!-- One shared Notification Listener Service for Notification History, Edge Glow, and Phone Log -->
         <service
             android:name=".services.MyGoodLockNotificationListenerService"
             android:exported="false"
@@ -70,7 +98,7 @@
             </intent-filter>
         </service>
 
-        <!-- Pause all Quick Settings Tile (works completely without Shizuku) -->
+        <!-- Native Quick Settings Tiles (zero Shizuku) -->
         <service
             android:name=".services.PauseAllTileService"
             android:exported="true"

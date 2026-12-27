@@ -99,10 +99,49 @@ fun MediaCleanerScreen(
         // Pre-select duplicates while keeping the first original untouched
         found.forEach { group ->
             group.items.drop(1).forEach { item ->
-                if (item.canDeleteViaSaf) {
+                if (item.canDeleteViaSaf || item.isMediaStoreItem) {
                     selectedForDelete[item.uri] = true
                 }
             }
+        }
+    }
+
+    var pendingMediaStoreDeleteUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+
+    val mediaStoreDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val targets = pendingMediaStoreDeleteUris
+        pendingMediaStoreDeleteUris = emptySet()
+        if (result.resultCode == android.app.Activity.RESULT_OK && targets.isNotEmpty()) {
+            groups = groups.mapNotNull { g ->
+                val kept = g.items.filterNot { it.uri in targets }
+                if (kept.size > 1) g.copy(items = kept) else null
+            }
+            targets.forEach { selectedForDelete.remove(it) }
+            onFeedback("Deleted ${targets.size} duplicate file(s) via system confirmation.")
+        } else if (targets.isNotEmpty()) {
+            onFeedback("Deletion cancelled.")
+        }
+    }
+
+    val runMediaStoreScan: () -> Unit = {
+        scope.launch {
+            isScanning = true
+            progressMessage = "Starting MediaStore scan…"
+            val found = engine.scanMediaStore { msg -> progressMessage = msg }
+            populateResults(found)
+            isScanning = false
+        }
+    }
+
+    val mediaStorePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants.values.any { it }) {
+            runMediaStoreScan()
+        } else {
+            onFeedback("Permission denied. You can still scan a folder with zero permissions.")
         }
     }
 
@@ -156,7 +195,9 @@ fun MediaCleanerScreen(
         }
     }
 
-    val deletableSelected = groups.flatMap { it.items }.filter { selectedForDelete[it.uri] == true && it.canDeleteViaSaf }
+    val deletableSelected = groups.flatMap { it.items }.filter {
+        selectedForDelete[it.uri] == true && (it.canDeleteViaSaf || it.isMediaStoreItem)
+    }
     val reclaimBytes = deletableSelected.sumOf { it.sizeBytes }
 
     Scaffold(
@@ -202,17 +243,49 @@ fun MediaCleanerScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text("Find exact duplicates (Size + SHA-256)", style = MaterialTheme.typography.titleMedium)
+                            Text("Find duplicates (Size + partial SHA-256)", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Zero broad storage permissions: choose a folder to scan and safely delete extras, or use the Photo Picker for a read-only check.",
+                                "Stage 1 groups exact sizes; Stage 2 hashes the first 64 KB + last 64 KB. Deletions always confirm via Android.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Button(
+                                onClick = {
+                                    val perms = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                        arrayOf(
+                                            android.Manifest.permission.READ_MEDIA_IMAGES,
+                                            android.Manifest.permission.READ_MEDIA_VIDEO,
+                                        )
+                                    } else {
+                                        arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                                    }
+                                    val alreadyGranted = perms.any {
+                                        androidx.core.content.ContextCompat.checkSelfPermission(
+                                            context,
+                                            it,
+                                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    }
+                                    if (alreadyGranted) {
+                                        runMediaStoreScan()
+                                    } else {
+                                        mediaStorePermissionLauncher.launch(perms)
+                                    }
+                                },
+                                enabled = !isScanning,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("media_cleaner_scan_gallery_button"),
+                            ) {
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Scan gallery (MediaStore)")
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
+                                OutlinedButton(
                                     onClick = { folderPicker.launch(null) },
                                     enabled = !isScanning,
                                     shape = RoundedCornerShape(14.dp),
@@ -395,7 +468,7 @@ fun MediaCleanerScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            if (item.canDeleteViaSaf) {
+                                            if (item.canDeleteViaSaf || item.isMediaStoreItem) {
                                                 Checkbox(
                                                     checked = selectedForDelete[item.uri] == true,
                                                     onCheckedChange = { checked -> selectedForDelete[item.uri] = checked },
@@ -437,25 +510,39 @@ fun MediaCleanerScreen(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete ${deletableSelected.size} duplicate file(s)?") },
             text = {
-                Text("This removes the selected copies via Android's document provider to reclaim ${Formatter.formatShortFileSize(context, reclaimBytes)}. Unchecked originals remain safe.")
+                Text("This removes the selected copies via Android's system delete confirmation to reclaim ${Formatter.formatShortFileSize(context, reclaimBytes)}. Unchecked originals remain safe.")
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showDeleteConfirm = false
-                        val targets = deletableSelected.map { it.uri }
-                        scope.launch {
-                            val (deleted, failed) = engine.deleteSafDocuments(targets)
-                            onFeedback(
-                                if (failed > 0) "Deleted $deleted file(s); $failed could not be deleted."
-                                else "Deleted $deleted duplicate file(s).",
-                            )
-                            val targetSet = targets.toSet()
-                            groups = groups.mapNotNull { g ->
-                                val kept = g.items.filterNot { it.uri in targetSet }
-                                if (kept.size > 1) g.copy(items = kept) else null
+                        val mediaTargets = deletableSelected.filter { it.isMediaStoreItem }.map { it.uri }
+                        val safTargets = deletableSelected.filter { it.canDeleteViaSaf && !it.isMediaStoreItem }.map { it.uri }
+                        if (mediaTargets.isNotEmpty()) {
+                            val sender = engine.buildMediaStoreDeleteIntentSender(mediaTargets)
+                            if (sender != null) {
+                                pendingMediaStoreDeleteUris = mediaTargets.toSet()
+                                mediaStoreDeleteLauncher.launch(
+                                    androidx.activity.result.IntentSenderRequest.Builder(sender).build(),
+                                )
+                            } else {
+                                onFeedback("Could not open system delete confirmation.")
                             }
-                            targets.forEach { selectedForDelete.remove(it) }
+                        }
+                        if (safTargets.isNotEmpty()) {
+                            scope.launch {
+                                val (deleted, failed) = engine.deleteSafDocuments(safTargets)
+                                onFeedback(
+                                    if (failed > 0) "Deleted $deleted file(s); $failed could not be deleted."
+                                    else "Deleted $deleted duplicate file(s).",
+                                )
+                                val targetSet = safTargets.toSet()
+                                groups = groups.mapNotNull { g ->
+                                    val kept = g.items.filterNot { it.uri in targetSet }
+                                    if (kept.size > 1) g.copy(items = kept) else null
+                                }
+                                safTargets.forEach { selectedForDelete.remove(it) }
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = statusColors.danger, contentColor = Color.Black),

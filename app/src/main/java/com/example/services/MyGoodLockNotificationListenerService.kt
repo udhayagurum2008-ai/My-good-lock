@@ -21,12 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
 
 /**
- * Single shared Notification Listener Service for Phase 2 modules
- * (Notification History, Edge Glow, Phone Log).
- * Zero polling, zero wake locks, respects Pause all and per-module switches.
+ * Single shared Notification Listener Service for Notification History, Edge Glow, and Phone Log.
+ * Zero polling, zero wake locks, isolates every module behind ModuleFaultBoundary,
+ * registers ACTION_SCREEN_OFF whenever Edge Glow OR Phone Log is enabled, and respects Pause all.
  */
 class MyGoodLockNotificationListenerService : NotificationListenerService() {
 
@@ -58,17 +57,16 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
 
     private var receiverRegistered: Boolean = false
 
-    private val phoneLogReceiver = object : BroadcastReceiver() {
+    private val systemEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             val app = application as? MyGoodLockApp ?: return
-            if (isGloballyPaused) return
 
             if (action == Intent.ACTION_SCREEN_OFF) {
                 app.container.edgeGlowOverlayController.removeGlow()
             }
 
-            if (!phoneLogEnabled) return
+            if (isGloballyPaused || !phoneLogEnabled) return
 
             val (eventType, summary) = when (action) {
                 Intent.ACTION_SCREEN_ON -> PhoneLogEventTypes.SCREEN_ON to "Screen turned on"
@@ -89,13 +87,15 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
                 else -> return
             }
 
-            serviceScope.launch {
-                runCatching {
-                    app.container.phase2Repository.recordPhoneEvent(
-                        eventType = eventType,
-                        summary = summary,
-                    )
-                }
+            app.container.moduleFaultBoundary.launchGuarded(
+                moduleId = ModuleCatalog.ID_PHONE_LOG,
+                scope = serviceScope,
+                dispatcher = Dispatchers.IO,
+            ) {
+                app.container.phase2Repository.recordPhoneEvent(
+                    eventType = eventType,
+                    summary = summary,
+                )
             }
         }
     }
@@ -108,7 +108,10 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
         // Touch lazy controller so its Pause all cleanup hook is registered immediately
         app.container.edgeGlowOverlayController
 
-        serviceScope.launch {
+        app.container.moduleFaultBoundary.launchGuarded(
+            moduleId = ModuleCatalog.ID_NOTIFICATION_CORE,
+            scope = serviceScope,
+        ) {
             combine(
                 app.container.preferencesRepository.preferences,
                 app.container.database.moduleStateDao().observeAll(),
@@ -139,7 +142,9 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
                 if (snap.isPaused || !snap.edgeGlowEnabled) {
                     app.container.edgeGlowOverlayController.removeGlow()
                 }
-                syncPhoneLogReceiver(shouldRegister = !snap.isPaused && snap.phoneLogEnabled)
+                syncSystemEventReceiver(
+                    shouldRegister = !snap.isPaused && (snap.phoneLogEnabled || snap.edgeGlowEnabled),
+                )
             }
         }
     }
@@ -150,7 +155,7 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
         if (pkg == packageName) return
         val notification = sbn.notification ?: return
 
-        // Skip ongoing status/progress spam and group summary shells
+        // Skip ongoing status/progress shells and group summary shells
         if (sbn.isOngoing) return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
@@ -162,45 +167,46 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
         val body = bigText.ifEmpty { plainText }
         if (title.isEmpty() && body.isEmpty()) return
 
+        val hasProgress = (extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0) > 0 ||
+            extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) == true
+
         val isExcluded = excludedPackages.contains(pkg)
         val postTime = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
         val key = sbn.key ?: "$pkg:${sbn.id}:$postTime"
 
-        // 1. Notification History (skip excluded apps strictly)
+        // 1. Notification History (skip excluded apps strictly; deduplicate rapid/progress updates)
         if (historyEnabled && !isExcluded) {
-            serviceScope.launch {
-                runCatching {
-                    app.container.phase2Repository.recordNotification(
-                        notificationKey = key,
-                        packageName = pkg,
-                        title = title.ifEmpty { app.container.phase2Repository.resolveAppLabel(pkg) },
-                        text = body,
-                        postedAt = postTime,
-                        retentionDays = retentionDays,
-                    )
-                }.onFailure { err ->
-                    runCatching {
-                        app.container.moduleRepository.recordModuleError(
-                            ModuleCatalog.ID_NOTIFICATION_HISTORY,
-                            err.message ?: "Notification capture failed",
-                        )
-                    }
-                }
+            app.container.moduleFaultBoundary.launchGuarded(
+                moduleId = ModuleCatalog.ID_NOTIFICATION_HISTORY,
+                scope = serviceScope,
+                dispatcher = Dispatchers.IO,
+            ) {
+                app.container.phase2Repository.recordNotification(
+                    notificationKey = key,
+                    packageName = pkg,
+                    title = title.ifEmpty { app.container.phase2Repository.resolveAppLabel(pkg) },
+                    text = body,
+                    postedAt = postTime,
+                    retentionDays = retentionDays,
+                    hasProgress = hasProgress,
+                )
             }
         }
 
         // 2. Phone Log (stores app name only — never logs message body)
         if (phoneLogEnabled) {
-            serviceScope.launch {
-                runCatching {
-                    val label = app.container.phase2Repository.resolveAppLabel(pkg)
-                    app.container.phase2Repository.recordPhoneEvent(
-                        eventType = PhoneLogEventTypes.NOTIFICATION,
-                        summary = "Notification from $label",
-                        packageName = pkg,
-                        appLabel = label,
-                    )
-                }
+            app.container.moduleFaultBoundary.launchGuarded(
+                moduleId = ModuleCatalog.ID_PHONE_LOG,
+                scope = serviceScope,
+                dispatcher = Dispatchers.IO,
+            ) {
+                val label = app.container.phase2Repository.resolveAppLabel(pkg)
+                app.container.phase2Repository.recordPhoneEvent(
+                    eventType = PhoneLogEventTypes.NOTIFICATION,
+                    summary = "Notification from $label",
+                    packageName = pkg,
+                    appLabel = label,
+                )
             }
         }
 
@@ -215,21 +221,23 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
             val useAccessibilityOverlay = app.container.serviceRegistry.currentAccessibilityService() != null
             if (!useAccessibilityOverlay && !Settings.canDrawOverlays(this)) return
 
-            serviceScope.launch {
-                runCatching {
-                    val resolvedColor = if (config.autoMatchAppIcon) {
-                        app.container.phase2Repository.extractDominantIconColor(pkg)
-                            ?: config.colorHex.toInt()
-                    } else {
-                        config.colorHex.toInt()
-                    }
-                    if (!isGloballyPaused && edgeGlowEnabled) {
-                        app.container.edgeGlowOverlayController.triggerGlow(
-                            config = config,
-                            colorInt = resolvedColor,
-                            useAccessibilityOverlay = useAccessibilityOverlay,
-                        )
-                    }
+            app.container.moduleFaultBoundary.launchGuarded(
+                moduleId = ModuleCatalog.ID_EDGE_GLOW,
+                scope = serviceScope,
+                dispatcher = Dispatchers.Main.immediate,
+            ) {
+                val resolvedColor = if (config.autoMatchAppIcon) {
+                    app.container.phase2Repository.extractDominantIconColor(pkg)
+                        ?: config.colorHex.toInt()
+                } else {
+                    config.colorHex.toInt()
+                }
+                if (!isGloballyPaused && edgeGlowEnabled && powerManager.isInteractive) {
+                    app.container.edgeGlowOverlayController.triggerGlow(
+                        config = config,
+                        colorInt = resolvedColor,
+                        useAccessibilityOverlay = useAccessibilityOverlay,
+                    )
                 }
             }
         }
@@ -239,10 +247,12 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
         if (isGloballyPaused || !historyEnabled || sbn == null) return
         val key = sbn.key ?: return
         val app = application as? MyGoodLockApp ?: return
-        serviceScope.launch {
-            runCatching {
-                app.container.phase2Repository.markNotificationDismissed(key)
-            }
+        app.container.moduleFaultBoundary.launchGuarded(
+            moduleId = ModuleCatalog.ID_NOTIFICATION_HISTORY,
+            scope = serviceScope,
+            dispatcher = Dispatchers.IO,
+        ) {
+            app.container.phase2Repository.markNotificationDismissed(key)
         }
     }
 
@@ -251,13 +261,13 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
         val app = application as? MyGoodLockApp
         if (paused) {
             app?.container?.edgeGlowOverlayController?.removeGlow()
-            syncPhoneLogReceiver(shouldRegister = false)
+            syncSystemEventReceiver(shouldRegister = false)
         } else {
-            syncPhoneLogReceiver(shouldRegister = phoneLogEnabled)
+            syncSystemEventReceiver(shouldRegister = phoneLogEnabled || edgeGlowEnabled)
         }
     }
 
-    private fun syncPhoneLogReceiver(shouldRegister: Boolean) {
+    private fun syncSystemEventReceiver(shouldRegister: Boolean) {
         if (shouldRegister && !receiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -271,24 +281,24 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     ContextCompat.registerReceiver(
                         this,
-                        phoneLogReceiver,
+                        systemEventReceiver,
                         filter,
                         ContextCompat.RECEIVER_NOT_EXPORTED,
                     )
                 } else {
-                    registerReceiver(phoneLogReceiver, filter)
+                    registerReceiver(systemEventReceiver, filter)
                 }
                 true
             }.getOrDefault(false)
             receiverRegistered = registered
         } else if (!shouldRegister && receiverRegistered) {
-            runCatching { unregisterReceiver(phoneLogReceiver) }
+            runCatching { unregisterReceiver(systemEventReceiver) }
             receiverRegistered = false
         }
     }
 
     override fun onListenerDisconnected() {
-        syncPhoneLogReceiver(shouldRegister = false)
+        syncSystemEventReceiver(shouldRegister = false)
         val app = application as? MyGoodLockApp
         app?.container?.edgeGlowOverlayController?.removeGlow()
         app?.container?.serviceRegistry?.detachNotificationListener()
@@ -297,7 +307,7 @@ class MyGoodLockNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        syncPhoneLogReceiver(shouldRegister = false)
+        syncSystemEventReceiver(shouldRegister = false)
         val app = application as? MyGoodLockApp
         app?.container?.edgeGlowOverlayController?.removeGlow()
         app?.container?.serviceRegistry?.detachNotificationListener()

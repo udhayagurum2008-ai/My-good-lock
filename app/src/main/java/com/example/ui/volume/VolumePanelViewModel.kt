@@ -84,7 +84,10 @@ class VolumePanelViewModel(
     }
 
     fun setStreamVolume(streamType: Int, value: Int) {
-        container.phase3Repository.setStreamVolume(streamType, value)
+        val applied = container.phase3Repository.setStreamVolume(streamType, value)
+        if (!applied) {
+            _events.tryEmit("Allow Do Not Disturb access to silence Ring/Notifications.")
+        }
         refreshLevels()
     }
 

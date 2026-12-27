@@ -11,5 +11,6 @@ class MyGoodLockApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         container.safetyNotificationHelper.ensureChannel()
+        container.warmUpStateObservers()
     }
 }

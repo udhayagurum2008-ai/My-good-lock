@@ -1,16 +1,18 @@
 package com.example.services
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
+import com.example.MainActivity
 import com.example.MyGoodLockApp
 import com.example.R
 
 /**
- * Native Quick Settings tile locking the screen cleanly via AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
- * (keeps fingerprint unlock working without Device Admin).
+ * Native Quick Settings tile locking the screen cleanly via AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN.
+ * Uses API 34+ startActivityAndCollapse(PendingIntent) if Accessibility needs to be turned on.
  */
 class LockScreenTileService : TileService() {
 
@@ -22,9 +24,19 @@ class LockScreenTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val app = application as? MyGoodLockApp ?: return
+        if (app.container.serviceRegistry.isPaused.value) {
+            Toast.makeText(this, "Resume Pause all first.", Toast.LENGTH_SHORT).show()
+            renderTile()
+            return
+        }
         val acc = app.container.serviceRegistry.currentAccessibilityService()
         if (acc == null) {
             Toast.makeText(this, "Turn on Accessibility service first.", Toast.LENGTH_SHORT).show()
+            TileServiceCompat.startActivityAndCollapseCompat(
+                this,
+                Intent(this, MainActivity::class.java),
+                requestCode = 201,
+            )
             renderTile()
             return
         }
@@ -37,10 +49,23 @@ class LockScreenTileService : TileService() {
     private fun renderTile() {
         val tile = qsTile ?: return
         val app = application as? MyGoodLockApp
+        val paused = app?.container?.serviceRegistry?.isPaused?.value == true
         val ready = app?.container?.serviceRegistry?.currentAccessibilityService() != null
         tile.label = getString(R.string.lock_tile_label)
-        tile.state = if (ready) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-        tile.subtitle = if (ready) "Ready" else "Needs Accessibility"
+        when {
+            paused -> {
+                tile.state = Tile.STATE_UNAVAILABLE
+                tile.subtitle = "Paused"
+            }
+            ready -> {
+                tile.state = Tile.STATE_INACTIVE
+                tile.subtitle = "Ready"
+            }
+            else -> {
+                tile.state = Tile.STATE_UNAVAILABLE
+                tile.subtitle = "Needs Accessibility"
+            }
+        }
         tile.updateTile()
     }
 }

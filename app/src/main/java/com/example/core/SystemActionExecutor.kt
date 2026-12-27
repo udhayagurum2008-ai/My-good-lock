@@ -1,22 +1,28 @@
 package com.example.core
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import com.example.MainActivity
 import com.example.data.model.QuickActionType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
  * Executes phone actions safely from edge gestures or the Side Panel.
- * Every action is wrapped in runCatching so one failing feature never crashes the app.
+ * Uses Android 16/17 compliant BAL ActivityOptions (MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
+ * and guards every call against missing hardware or restricted permissions.
  */
 class SystemActionExecutor(
     private val context: Context,
@@ -24,6 +30,8 @@ class SystemActionExecutor(
     private val pauseAllManager: PauseAllManager,
     private val onOpenCustomVolumePanel: (() -> Boolean)? = null,
 ) {
+    private val executorScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private val cameraManager: CameraManager? =
         context.getSystemService(CameraManager::class.java)
     private val audioManager: AudioManager? =
@@ -59,7 +67,6 @@ class SystemActionExecutor(
             cameraManager?.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
             callbackRegistered = true
         }
-        // Keep id referenced to avoid unused warning
         if (id.isEmpty()) return
     }
 
@@ -77,6 +84,16 @@ class SystemActionExecutor(
             QuickActionType.NOTIFICATIONS -> performGlobal(accessibility, AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, onFeedback)
             QuickActionType.QUICK_PANEL -> performGlobal(accessibility, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, onFeedback)
             QuickActionType.LOCK_SCREEN -> performGlobal(accessibility, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, onFeedback)
+            QuickActionType.SIDE_PANEL -> {
+                if (accessibility == null) {
+                    onFeedback?.invoke("Turn on Accessibility service to open Side Panel.")
+                    false
+                } else {
+                    accessibility.openSidePanelNow()
+                    true
+                }
+            }
+            QuickActionType.CALCULATOR -> launchCalculator(onFeedback)
             QuickActionType.SCREENSHOT -> {
                 if (accessibility == null) {
                     onFeedback?.invoke("Turn on Accessibility service to take screenshots.")
@@ -98,16 +115,14 @@ class SystemActionExecutor(
             }
             QuickActionType.OPEN_APP -> launchApp(targetPackage, onFeedback)
             QuickActionType.OPEN_MY_GOOD_LOCK -> {
-                runCatching {
-                    val intent = Intent(context, MainActivity::class.java).apply {
+                startActivityCompliant(
+                    Intent(context, MainActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    context.startActivity(intent)
-                    true
-                }.getOrDefault(false)
+                    },
+                )
             }
             QuickActionType.PAUSE_ALL -> {
-                CoroutineScope(Dispatchers.Main.immediate).launch {
+                executorScope.launch {
                     pauseAllManager.setPaused(true)
                 }
                 true
@@ -157,6 +172,20 @@ class SystemActionExecutor(
         }.getOrDefault(false)
     }
 
+    private fun launchCalculator(onFeedback: ((String) -> Unit)?): Boolean {
+        val calcIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_APP_CALCULATOR)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (startActivityCompliant(calcIntent)) return true
+        val fallbackPkgs = listOf("com.sec.android.app.popupcalculator", "com.google.android.calculator")
+        for (pkg in fallbackPkgs) {
+            if (launchApp(pkg, onFeedback = null)) return true
+        }
+        onFeedback?.invoke("No Calculator app found on this device.")
+        return false
+    }
+
     private fun launchApp(packageName: String?, onFeedback: ((String) -> Unit)?): Boolean {
         if (packageName.isNullOrBlank()) {
             onFeedback?.invoke("No app chosen for this shortcut.")
@@ -169,9 +198,34 @@ class SystemActionExecutor(
                 return false
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            startActivityCompliant(intent)
+        }.getOrDefault(false)
+    }
+
+    fun startActivityCompliant(intent: Intent): Boolean {
+        return runCatching {
+            val optionsBundle = buildBalOptionsBundle()
+            if (optionsBundle != null) {
+                context.startActivity(intent, optionsBundle)
+            } else {
+                context.startActivity(intent)
+            }
             true
         }.getOrDefault(false)
+    }
+
+    fun buildBalOptionsBundle(): Bundle? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 36) {
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE,
+                    )
+                    .toBundle()
+            } else {
+                null
+            }
+        }.getOrNull()
     }
 
     fun release() {
@@ -179,5 +233,6 @@ class SystemActionExecutor(
             runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
             callbackRegistered = false
         }
+        executorScope.cancel()
     }
 }

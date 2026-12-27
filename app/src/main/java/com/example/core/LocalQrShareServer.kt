@@ -1,8 +1,11 @@
 package com.example.core
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +20,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -38,8 +42,11 @@ sealed class QrShareStatus {
 
 /**
  * Lightweight single-session local LAN HTTP server for sharing a user-picked file
- * over Wi-Fi/hotspot via QR code. Uses a random one-time token, never makes external
- * network calls, streams in 16KB chunks, and auto-stops after download or 10 minutes.
+ * over Wi-Fi/hotspot via QR code.
+ * - Binds explicitly to the active non-loopback IPv4 Wi-Fi InetAddress (never 0.0.0.0 or 127.0.0.1).
+ * - Checks ACCESS_LOCAL_NETWORK on Android 17 (targetSdk 37+) before binding.
+ * - Uses a 128-bit cryptographic one-time token, streams in 16KB buffered chunks,
+ *   and shuts down immediately after download completion or a 10-minute countdown.
  */
 class LocalQrShareServer(private val context: Context) {
 
@@ -47,9 +54,29 @@ class LocalQrShareServer(private val context: Context) {
     private val _status = MutableStateFlow<QrShareStatus>(QrShareStatus.Idle)
     val status: StateFlow<QrShareStatus> = _status.asStateFlow()
 
+    @Volatile
     private var serverSocket: ServerSocket? = null
+
+    @Volatile
     private var acceptJob: Job? = null
+
+    @Volatile
     private var timerJob: Job? = null
+
+    private val lock = Any()
+
+    fun requiresLocalNetworkPermission(): Boolean {
+        return Build.VERSION.SDK_INT >= PermissionMonitor.ANDROID_17_API_LEVEL &&
+            context.applicationInfo.targetSdkVersion >= PermissionMonitor.ANDROID_17_API_LEVEL
+    }
+
+    fun hasLocalNetworkPermission(): Boolean {
+        if (!requiresLocalNetworkPermission()) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            PermissionMonitor.LOCAL_NETWORK_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     fun start(
         fileUri: Uri,
@@ -57,9 +84,15 @@ class LocalQrShareServer(private val context: Context) {
     ) {
         stop()
 
-        val localIp = findSiteLocalIpv4()
-        if (localIp == null) {
-            _status.value = QrShareStatus.Error("Connect to Wi-Fi or turn on a hotspot first.")
+        if (!hasLocalNetworkPermission()) {
+            _status.value = QrShareStatus.Error("Local Network permission is required on Android 17 to share over Wi-Fi.")
+            return
+        }
+
+        val bindAddress = findSiteLocalIpv4Address()
+        val hostIp = bindAddress?.hostAddress
+        if (bindAddress == null || hostIp.isNullOrBlank() || hostIp == "0.0.0.0" || hostIp.startsWith("127.")) {
+            _status.value = QrShareStatus.Error("Connect to Wi-Fi first (or turn on a phone hotspot).")
             return
         }
 
@@ -67,56 +100,64 @@ class LocalQrShareServer(private val context: Context) {
         val mimeType = context.contentResolver.getType(fileUri) ?: "application/octet-stream"
         val token = generateTokenHex()
 
-        val socket = runCatching { ServerSocket(0) }.getOrNull()
+        val socket = runCatching {
+            ServerSocket(0, 4, bindAddress)
+        }.getOrNull()
         if (socket == null) {
-            _status.value = QrShareStatus.Error("Could not open local Wi-Fi port.")
+            _status.value = QrShareStatus.Error("Could not open local Wi-Fi port on $hostIp.")
             return
         }
-        serverSocket = socket
-        val url = "http://$localIp:${socket.localPort}/dl/$token"
+
+        val url = "http://$hostIp:${socket.localPort}/dl/$token"
         val expectedPath = "/dl/$token"
         var downloads = 0
         var remaining = AUTO_STOP_SECONDS
 
-        _status.value = QrShareStatus.Running(
-            url = url,
-            fileName = fileName,
-            fileSizeBytes = fileSize,
-            remainingSeconds = remaining,
-            downloadsCompleted = 0,
-        )
+        synchronized(lock) {
+            serverSocket = socket
+            _status.value = QrShareStatus.Running(
+                url = url,
+                fileName = fileName,
+                fileSizeBytes = fileSize,
+                remainingSeconds = remaining,
+                downloadsCompleted = 0,
+            )
 
-        timerJob = scope.launch {
-            while (isActive && remaining > 0) {
-                delay(1_000L)
-                remaining--
-                val current = _status.value
-                if (current is QrShareStatus.Running) {
-                    _status.value = current.copy(remainingSeconds = remaining)
-                } else {
-                    return@launch
+            timerJob = scope.launch {
+                while (isActive && remaining > 0) {
+                    delay(1_000L)
+                    remaining--
+                    val current = _status.value
+                    if (current is QrShareStatus.Running) {
+                        _status.value = current.copy(remainingSeconds = remaining)
+                    } else {
+                        return@launch
+                    }
+                }
+                if (isActive && _status.value is QrShareStatus.Running) {
+                    stopInternal()
+                    _status.value = QrShareStatus.TimedOut
                 }
             }
-            if (isActive && _status.value is QrShareStatus.Running) {
-                stopInternal()
-                _status.value = QrShareStatus.TimedOut
-            }
-        }
 
-        acceptJob = scope.launch {
-            while (isActive && !socket.isClosed) {
-                val client: Socket = runCatching { socket.accept() }.getOrNull() ?: break
-                val served = handleClient(client, expectedPath, fileUri, fileName, fileSize, mimeType)
-                if (served) {
-                    downloads++
-                    if (stopAfterFirstDownload) {
-                        stopInternal()
-                        _status.value = QrShareStatus.Completed(fileName)
-                        break
-                    } else {
-                        val cur = _status.value
-                        if (cur is QrShareStatus.Running) {
-                            _status.value = cur.copy(downloadsCompleted = downloads)
+            acceptJob = scope.launch {
+                while (isActive && !socket.isClosed) {
+                    val client: Socket = runCatching { socket.accept() }.getOrNull() ?: break
+                    launch {
+                        val served = handleClient(client, expectedPath, fileUri, fileName, fileSize, mimeType)
+                        if (served) {
+                            synchronized(lock) {
+                                downloads++
+                                if (stopAfterFirstDownload) {
+                                    stopInternal()
+                                    _status.value = QrShareStatus.Completed(fileName)
+                                } else {
+                                    val cur = _status.value
+                                    if (cur is QrShareStatus.Running) {
+                                        _status.value = cur.copy(downloadsCompleted = downloads)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -130,12 +171,14 @@ class LocalQrShareServer(private val context: Context) {
     }
 
     private fun stopInternal() {
-        timerJob?.cancel()
-        timerJob = null
-        acceptJob?.cancel()
-        acceptJob = null
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        synchronized(lock) {
+            timerJob?.cancel()
+            timerJob = null
+            acceptJob?.cancel()
+            acceptJob = null
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+        }
     }
 
     private fun handleClient(
@@ -147,7 +190,7 @@ class LocalQrShareServer(private val context: Context) {
         mimeType: String,
     ): Boolean {
         return runCatching {
-            client.soTimeout = 10_000
+            client.soTimeout = 15_000
             client.use { sock ->
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
                 val requestLine = reader.readLine() ?: return false
@@ -216,7 +259,13 @@ class LocalQrShareServer(private val context: Context) {
         var name = "shared_file"
         var size = -1L
         runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { c ->
                 if (c.moveToFirst()) {
                     val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
@@ -228,23 +277,22 @@ class LocalQrShareServer(private val context: Context) {
         return name to size
     }
 
-    private fun findSiteLocalIpv4(): String? {
+    private fun findSiteLocalIpv4Address(): InetAddress? {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
-            var fallback: String? = null
+            var fallback: InetAddress? = null
             while (interfaces.hasMoreElements()) {
                 val nif = interfaces.nextElement()
-                if (!nif.isUp || nif.isLoopback) continue
+                if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
                 val addrs = nif.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
                     if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        val ip = addr.hostAddress ?: continue
                         val name = nif.name.lowercase()
-                        if (name.contains("wlan") || name.contains("ap") || name.contains("softap")) {
-                            return ip
+                        if (name.contains("wlan") || name.contains("ap") || name.contains("softap") || name.contains("swlan")) {
+                            return addr
                         }
-                        if (fallback == null) fallback = ip
+                        if (fallback == null) fallback = addr
                     }
                 }
             }
@@ -253,7 +301,7 @@ class LocalQrShareServer(private val context: Context) {
     }
 
     private fun generateTokenHex(): String {
-        val bytes = ByteArray(8)
+        val bytes = ByteArray(16) // 128-bit cryptographic token
         SecureRandom().nextBytes(bytes)
         return bytes.joinToString("") { "%02x".format(it) }
     }

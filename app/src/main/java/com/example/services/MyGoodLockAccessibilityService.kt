@@ -1,14 +1,18 @@
 package com.example.services
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.PowerManager
 import android.view.Display
+import android.view.Surface
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import com.example.MyGoodLockApp
@@ -26,14 +30,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * Single shared Accessibility Service for all My Good Lock modules.
  * Strict privacy guarantees:
  * - canRetrieveWindowContent = false (configured in accessibility_service_config.xml)
- * - Never reads window text, passwords, or PIN entry.
+ * - Never reads window text, passwords, OTPs, or PIN entry.
  * - Uses TYPE_WINDOW_STATE_CHANGED packageName ONLY to hide edge gestures in user-chosen apps/games.
- * - Removes all overlays immediately when Pause all is enabled or screen turns off.
+ * - Removes all overlays immediately when Pause all is enabled or screen turns off. Zero wake locks.
  */
 class MyGoodLockAccessibilityService : AccessibilityService() {
 
@@ -46,7 +52,7 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
     private var isGloballyPaused: Boolean = true
 
     @Volatile
-    private var isScreenOn: Boolean = true
+    private var isScreenOn: Boolean = false
 
     @Volatile
     private var currentForegroundPackage: String? = null
@@ -64,11 +70,21 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            val container = (application as? MyGoodLockApp)?.container
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
-                    (application as? MyGoodLockApp)?.container?.volumePanelOverlayController?.hide()
+                    container?.volumePanelOverlayController?.hide()
+                    container?.screenshotPreviewOverlayController?.hide()
+                    container?.edgeGlowOverlayController?.removeGlow()
                     refreshOverlays()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    val keyguard = getSystemService(KeyguardManager::class.java)
+                    if (keyguard?.isKeyguardLocked != true) {
+                        isScreenOn = true
+                        refreshOverlays()
+                    }
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     isScreenOn = true
@@ -83,6 +99,10 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
         val app = application as? MyGoodLockApp ?: return
         val container = app.container
 
+        val powerManager = getSystemService(PowerManager::class.java)
+        val keyguardManager = getSystemService(KeyguardManager::class.java)
+        isScreenOn = (powerManager?.isInteractive == true) && (keyguardManager?.isKeyguardLocked != true)
+
         edgeGesturesController = EdgeGesturesOverlayController(
             service = this,
             actionExecutor = container.systemActionExecutor,
@@ -91,6 +111,7 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
         sidePanelController = SidePanelOverlayController(
             service = this,
             actionExecutor = container.systemActionExecutor,
+            iconCache = container.appIconCache,
             scope = serviceScope,
             onFeedback = { msg -> showToast(msg) },
         )
@@ -102,11 +123,14 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
         container.serviceRegistry.registerOverlayCleanup("side_panel") {
             sidePanelController?.removeAll()
         }
+        // Touch preview controller so its cleanup hook is registered immediately
+        container.screenshotPreviewOverlayController
         container.permissionMonitor.refresh()
 
         runCatching {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -116,7 +140,10 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
             }
         }
 
-        serviceScope.launch {
+        container.moduleFaultBoundary.launchGuarded(
+            moduleId = ModuleCatalog.ID_ACCESSIBILITY_CORE,
+            scope = serviceScope,
+        ) {
             container.phase1Repository.ensureDefaultBindingsIfEmpty()
             container.phase1Repository.seedDefaultSidePanelToolsIfEmpty()
 
@@ -179,70 +206,86 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        edgeGesturesController?.removeAll()
-        sidePanelController?.removeAll()
-        (application as? MyGoodLockApp)?.container?.edgeTouchGuardOverlayController?.removeAll()
-        (application as? MyGoodLockApp)?.container?.volumePanelOverlayController?.hide()
+        clearAllOverlays()
     }
 
     fun onGlobalPauseChanged(paused: Boolean) {
         isGloballyPaused = paused
         if (paused) {
-            edgeGesturesController?.removeAll()
-            sidePanelController?.removeAll()
-            (application as? MyGoodLockApp)?.container?.edgeTouchGuardOverlayController?.removeAll()
-            (application as? MyGoodLockApp)?.container?.volumePanelOverlayController?.hide()
+            clearAllOverlays()
         } else {
             refreshOverlays()
         }
     }
 
+    private fun clearAllOverlays() {
+        val container = (application as? MyGoodLockApp)?.container
+        runCatching { edgeGesturesController?.removeAll() }
+        runCatching { sidePanelController?.removeAll() }
+        runCatching { container?.edgeTouchGuardOverlayController?.removeAll() }
+        runCatching { container?.volumePanelOverlayController?.hide() }
+        runCatching { container?.screenshotPreviewOverlayController?.hide() }
+    }
+
     private fun refreshOverlays() {
-        val app = application as? MyGoodLockApp ?: return
+        val container = (application as? MyGoodLockApp)?.container ?: return
         val pkg = currentForegroundPackage
-        val hiddenByUser = pkg != null && lastHiddenPackages.contains(pkg)
-        val hiddenByGame = lastGestureConfig.hideInGames &&
-            pkg != null &&
-            app.container.phase1Repository.isGamePackage(pkg)
+        val isLandscape = isDeviceLandscape()
 
-        edgeGesturesController?.updateState(
-            enabled = lastEdgeEnabled,
-            isPaused = isGloballyPaused,
-            isScreenOn = isScreenOn,
-            isHiddenForForegroundApp = hiddenByUser || hiddenByGame,
-            config = lastGestureConfig,
-            bindings = lastBindings,
-        )
+        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_EDGE_GESTURES) {
+            val hiddenByUser = pkg != null && lastHiddenPackages.contains(pkg)
+            val hiddenByGame = lastGestureConfig.hideInGames &&
+                ((pkg != null && container.phase1Repository.isGamePackage(pkg)) || isLandscape)
 
-        sidePanelController?.updateState(
-            enabled = lastSidePanelEnabled,
-            isPaused = isGloballyPaused,
-            isScreenOn = isScreenOn,
-            config = lastSidePanelConfig,
-            items = lastSidePanelItems,
-        )
+            edgeGesturesController?.updateState(
+                enabled = lastEdgeEnabled,
+                isPaused = isGloballyPaused,
+                isScreenOn = isScreenOn,
+                isHiddenForForegroundApp = hiddenByUser || hiddenByGame,
+                config = lastGestureConfig,
+                bindings = lastBindings,
+            )
+        }
 
-        val guardExcluded = pkg != null && lastGuardExcludedPackages.contains(pkg)
-        app.container.edgeTouchGuardOverlayController.updateState(
-            enabled = lastGuardEnabled,
-            isPaused = isGloballyPaused,
-            isScreenOn = isScreenOn,
-            isExcludedApp = guardExcluded,
-            config = lastGuardConfig,
-            useAccessibilityOverlay = true,
-        )
+        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_SIDE_PANEL) {
+            sidePanelController?.updateState(
+                enabled = lastSidePanelEnabled,
+                isPaused = isGloballyPaused,
+                isScreenOn = isScreenOn,
+                config = lastSidePanelConfig,
+                items = lastSidePanelItems,
+            )
+        }
+
+        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_EDGE_TOUCH_GUARD) {
+            val guardExcluded = pkg != null && lastGuardExcludedPackages.contains(pkg)
+            container.edgeTouchGuardOverlayController.updateState(
+                enabled = lastGuardEnabled,
+                isPaused = isGloballyPaused,
+                isScreenOn = isScreenOn,
+                isExcludedApp = guardExcluded,
+                config = lastGuardConfig,
+                useAccessibilityOverlay = true,
+            )
+        }
     }
 
     fun openSidePanelNow() {
         if (isGloballyPaused) return
-        sidePanelController?.openPanel()
+        val container = (application as? MyGoodLockApp)?.container ?: return
+        container.moduleFaultBoundary.runGuarded(ModuleCatalog.ID_SIDE_PANEL) {
+            sidePanelController?.openPanel()
+        }
     }
 
     /**
-     * Captures a screenshot via AccessibilityService.takeScreenshot (API 30+)
-     * and saves it directly to Pictures/MyGoodLock via MediaStore.
+     * Captures a screenshot via AccessibilityService.takeScreenshot (API 30+),
+     * immediately copies HardwareBuffer -> software ARGB_8888, closes the buffer in finally,
+     * saves PNG to Pictures/MyGoodLock via MediaStore, recycles temp bitmaps, and shows
+     * the 5-second translucent floating preview card with Share / Crop / Delete.
      */
     fun captureScreenshot(
+        showFloatingPreview: Boolean = true,
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -262,26 +305,63 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
                 override fun onSuccess(screenshot: ScreenshotResult) {
                     val hardwareBuffer = screenshot.hardwareBuffer
                     val colorSpace = screenshot.colorSpace
-                    val softwareBitmap = runCatching {
-                        val hwBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
-                        val copy = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                        hwBitmap?.recycle()
-                        copy
-                    }.getOrNull()
-                    runCatching { hardwareBuffer.close() }
+                    val softwareBitmap = try {
+                        var hwBitmap: Bitmap? = null
+                        try {
+                            hwBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
+                            hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                        } finally {
+                            hwBitmap?.recycle()
+                        }
+                    } catch (_: Throwable) {
+                        null
+                    } finally {
+                        runCatching { hardwareBuffer.close() }
+                    }
 
                     if (softwareBitmap == null) {
                         onError("Could not read screenshot image.")
                         return
                     }
 
-                    serviceScope.launch {
-                        val saved = app.container.screenshotHelper.saveBitmap(softwareBitmap)
-                        softwareBitmap.recycle()
-                        if (saved != null) {
-                            onSuccess(saved.displayName)
-                        } else {
-                            onError("Could not save screenshot to Pictures/MyGoodLock.")
+                    app.container.moduleFaultBoundary.launchGuarded(
+                        moduleId = ModuleCatalog.ID_SCREENSHOT_TOOL,
+                        scope = serviceScope,
+                        dispatcher = Dispatchers.IO,
+                    ) {
+                        var thumb: Bitmap? = null
+                        val saved = try {
+                            if (showFloatingPreview) {
+                                val maxSide = 220f
+                                val ratio = (maxSide / maxOf(softwareBitmap.width, softwareBitmap.height).coerceAtLeast(1))
+                                    .coerceAtMost(1f)
+                                val tw = (softwareBitmap.width * ratio).roundToInt().coerceAtLeast(1)
+                                val th = (softwareBitmap.height * ratio).roundToInt().coerceAtLeast(1)
+                                thumb = runCatching {
+                                    Bitmap.createScaledBitmap(softwareBitmap, tw, th, true)
+                                }.getOrNull()
+                            }
+                            app.container.screenshotHelper.saveBitmap(softwareBitmap)
+                        } finally {
+                            softwareBitmap.recycle()
+                        }
+
+                        withContext(Dispatchers.Main.immediate) {
+                            if (saved != null) {
+                                if (showFloatingPreview && !isGloballyPaused && isScreenOn) {
+                                    app.container.screenshotPreviewOverlayController.show(
+                                        saved = saved,
+                                        thumbnail = thumb,
+                                        useAccessibilityOverlay = true,
+                                    )
+                                } else {
+                                    thumb?.recycle()
+                                }
+                                onSuccess(saved.displayName)
+                            } else {
+                                thumb?.recycle()
+                                onError("Could not save screenshot to Pictures/MyGoodLock.")
+                            }
                         }
                     }
                 }
@@ -300,6 +380,12 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun isDeviceLandscape(): Boolean {
+        val dm = getSystemService(DisplayManager::class.java)
+        val rotation = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    }
+
     private fun showToast(message: String) {
         runCatching {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
@@ -308,15 +394,13 @@ class MyGoodLockAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
-        edgeGesturesController?.removeAll()
-        sidePanelController?.removeAll()
+        clearAllOverlays()
         val app = application as? MyGoodLockApp
-        app?.container?.edgeTouchGuardOverlayController?.removeAll()
-        app?.container?.volumePanelOverlayController?.hide()
         app?.container?.serviceRegistry?.unregisterOverlayCleanup("edge_gestures")
         app?.container?.serviceRegistry?.unregisterOverlayCleanup("side_panel")
         app?.container?.serviceRegistry?.detachAccessibility()
         app?.container?.systemActionExecutor?.release()
+        app?.container?.appIconCache?.clear()
         app?.container?.permissionMonitor?.refresh()
         serviceScope.cancel()
         super.onDestroy()

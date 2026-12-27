@@ -21,16 +21,21 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.PermissionStatusItem
@@ -38,6 +43,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.main.MainUiState
 import com.example.ui.theme.LocalStatusColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PermissionCenterScreen(
     state: MainUiState,
@@ -47,48 +53,61 @@ fun PermissionCenterScreen(
     modifier: Modifier = Modifier,
 ) {
     val statusColors = LocalStatusColors.current
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter,
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .testTag("permission_center_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Permission Center",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
+        LargeTopAppBar(
+            title = {
+                Column {
+                    Text(text = "Permission Center", maxLines = 1)
+                    if (scrollBehavior.state.collapsedFraction < 0.5f) {
                         Text(
                             text = "Requested just-in-time — only when a module needs it.",
                             style = MaterialTheme.typography.bodySmall,
                             color = statusColors.mutedText,
-                        )
-                    }
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("refresh_permissions_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh permission statuses",
-                            tint = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
                         )
                     }
                 }
-            }
+            },
+            actions = {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("refresh_permissions_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh permission statuses",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+            scrollBehavior = scrollBehavior,
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .weight(1f),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp)
+                    .testTag("permission_center_list"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
 
             item(key = "summary") {
                 Surface(
@@ -162,6 +181,7 @@ fun PermissionCenterScreen(
                 )
             }
         }
+    }
     }
 }
 

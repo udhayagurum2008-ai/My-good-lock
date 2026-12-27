@@ -41,10 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalStatusColors
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HelpScreen(
     onOpenAppDetails: () -> Unit,
@@ -52,108 +54,125 @@ fun HelpScreen(
     modifier: Modifier = Modifier,
 ) {
     val statusColors = LocalStatusColors.current
+    val scrollBehavior = androidx.compose.material3.TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+        androidx.compose.material3.rememberTopAppBarState(),
+    )
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter,
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
     ) {
-        LazyColumn(
+        androidx.compose.material3.LargeTopAppBar(
+            title = {
+                Column {
+                    Text(text = "Help & Troubleshooting", maxLines = 1)
+                    if (scrollBehavior.state.collapsedFraction < 0.5f) {
+                        Text(
+                            text = "One UI 9 & Android 17 setup guides — no root, no Shizuku.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = statusColors.mutedText,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            },
+            colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+            scrollBehavior = scrollBehavior,
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .testTag("help_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .weight(1f),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            item(key = "header") {
-                Column {
-                    Text(
-                        text = "Help & Troubleshooting",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = "One UI 9 & Android 17 setup guides — no root, no Shizuku.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColors.mutedText,
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp)
+                    .testTag("help_list"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "restricted_settings") {
+                    HelpGuideCard(
+                        title = "Greyed-out Accessibility or Notification toggle",
+                        subtitle = "Allow restricted settings",
+                        icon = Icons.Rounded.LockOpen,
+                        accent = statusColors.warning,
+                        initiallyExpanded = true,
+                        steps = listOf(
+                            "Open Settings > Apps > My Good Lock.",
+                            "Tap the 3-dot menu (⋮) in the top-right corner.",
+                            "Tap \"Allow restricted settings\" and confirm with your PIN or fingerprint.",
+                            "Go back to Permission Center and enable Accessibility or Notification access.",
+                        ),
+                        actionLabel = "Open App Info",
+                        onAction = onOpenAppDetails,
+                        testTag = "help_card_restricted",
                     )
                 }
-            }
 
-            item(key = "restricted_settings") {
-                HelpGuideCard(
-                    title = "Greyed-out Accessibility or Notification toggle",
-                    subtitle = "Allow restricted settings",
-                    icon = Icons.Rounded.LockOpen,
-                    accent = statusColors.warning,
-                    initiallyExpanded = true,
-                    steps = listOf(
-                        "Open Settings > Apps > My Good Lock.",
-                        "Tap the 3-dot menu (⋮) in the top-right corner.",
-                        "Tap \"Allow restricted settings\" and confirm with your PIN or fingerprint.",
-                        "Go back to Permission Center and enable Accessibility or Notification access.",
-                    ),
-                    actionLabel = "Open App Info",
-                    onAction = onOpenAppDetails,
-                    testTag = "help_card_restricted",
-                )
-            }
+                item(key = "android17_apm") {
+                    HelpGuideCard(
+                        title = "Android 17 Advanced Protection Mode",
+                        subtitle = "Blocks non-assistive Accessibility Services",
+                        icon = Icons.Rounded.Shield,
+                        accent = statusColors.secondaryAccent,
+                        initiallyExpanded = false,
+                        steps = listOf(
+                            "If you turned on Android 17's Advanced Protection Mode, the OS blocks non-assistive Accessibility Services automatically.",
+                            "This affects Edge Gestures, Side Panel, and Screenshot Tool (all use the shared Accessibility helper).",
+                            "You can either disable Advanced Protection in Security settings or keep using modules that do not rely on Accessibility.",
+                        ),
+                        actionLabel = "Open Security settings",
+                        onAction = onOpenSecuritySettings,
+                        testTag = "help_card_apm",
+                    )
+                }
 
-            item(key = "android17_apm") {
-                HelpGuideCard(
-                    title = "Android 17 Advanced Protection Mode",
-                    subtitle = "Blocks non-assistive Accessibility Services",
-                    icon = Icons.Rounded.Shield,
-                    accent = statusColors.secondaryAccent,
-                    initiallyExpanded = false,
-                    steps = listOf(
-                        "If you turned on Android 17's Advanced Protection Mode, the OS blocks non-assistive Accessibility Services automatically.",
-                        "This affects Edge Gestures, Side Panel, and Screenshot Tool (all use the shared Accessibility helper).",
-                        "You can either disable Advanced Protection in Security settings or keep using modules that do not rely on Accessibility.",
-                    ),
-                    actionLabel = "Open Security settings",
-                    onAction = onOpenSecuritySettings,
-                    testTag = "help_card_apm",
-                )
-            }
+                item(key = "never_sleeping") {
+                    HelpGuideCard(
+                        title = "Keep helpers alive on One UI 9",
+                        subtitle = "Add to \"Never sleeping apps\"",
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        accent = statusColors.on,
+                        initiallyExpanded = false,
+                        steps = listOf(
+                            "Open Settings > Battery > Background usage limits.",
+                            "Tap \"Never sleeping apps\" and tap the + button.",
+                            "Select My Good Lock and tap Add.",
+                            "Optionally open App Info > Battery and select Unrestricted.",
+                        ),
+                        actionLabel = "Open App Info",
+                        onAction = onOpenAppDetails,
+                        testTag = "help_card_battery",
+                    )
+                }
 
-            item(key = "never_sleeping") {
-                HelpGuideCard(
-                    title = "Keep helpers alive on One UI 9",
-                    subtitle = "Add to \"Never sleeping apps\"",
-                    icon = Icons.Rounded.BatteryChargingFull,
-                    accent = statusColors.on,
-                    initiallyExpanded = false,
-                    steps = listOf(
-                        "Open Settings > Battery > Background usage limits.",
-                        "Tap \"Never sleeping apps\" and tap the + button.",
-                        "Select My Good Lock and tap Add.",
-                        "Optionally open App Info > Battery and select Unrestricted.",
-                    ),
-                    actionLabel = "Open App Info",
-                    onAction = onOpenAppDetails,
-                    testTag = "help_card_battery",
-                )
-            }
-
-            item(key = "banking_upi") {
-                HelpGuideCard(
-                    title = "Banking & UPI app notice",
-                    subtitle = "Fast workaround with the Pause all tile",
-                    icon = Icons.Rounded.AccountBalance,
-                    accent = statusColors.danger,
-                    initiallyExpanded = false,
-                    steps = listOf(
-                        "Some banking, UPI, and payment apps detect active Accessibility Services and ask you to pause or disable them before opening.",
-                        "My Good Lock never reads screen text, OTPs, passwords, or PINs (canRetrieveWindowContent=false).",
-                        "Fast workaround: pull down Quick Settings and tap the \"Pause all\" tile. If a bank still requires the service toggle off, disable My Good Lock Core in Accessibility settings.",
-                        "When Notification History arrives in Phase 2, you will be prompted to exclude banking, UPI, and authenticator apps.",
-                    ),
-                    actionLabel = null,
-                    onAction = null,
-                    testTag = "help_card_banking",
-                )
-            }
+                item(key = "banking_upi") {
+                    HelpGuideCard(
+                        title = "Banking & UPI app notice",
+                        subtitle = "Fast workaround with the Pause all tile",
+                        icon = Icons.Rounded.AccountBalance,
+                        accent = statusColors.danger,
+                        initiallyExpanded = false,
+                        steps = listOf(
+                            "Some banking, UPI, and payment apps detect active Accessibility Services and ask you to pause or disable them before opening.",
+                            "My Good Lock never reads screen text, OTPs, passwords, or PINs (canRetrieveWindowContent=false).",
+                            "Fast workaround: pull down Quick Settings and tap the \"Pause all\" tile. If a bank still requires the service toggle off, disable My Good Lock Core in Accessibility settings.",
+                            "In Notification History, exclude your banking, UPI, and authenticator apps when prompted on first enable.",
+                        ),
+                        actionLabel = null,
+                        onAction = null,
+                        testTag = "help_card_banking",
+                    )
+                }
 
             item(key = "pause_all_tile") {
                 HelpGuideCard(
@@ -174,6 +193,7 @@ fun HelpScreen(
                 )
             }
         }
+    }
     }
 }
 

@@ -10,9 +10,12 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import com.example.data.model.SavedScreenshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,7 +24,7 @@ class ScreenshotHelper(private val context: Context) {
 
     suspend fun saveBitmap(bitmap: Bitmap, prefix: String = "MGL"): SavedScreenshot? =
         withContext(Dispatchers.IO) {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val fileName = "${prefix}_${timestamp}.png"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -51,13 +54,22 @@ class ScreenshotHelper(private val context: Context) {
             }
             runCatching { resolver.update(uri, finalizeValues, null, null) }
 
+            val sizeBytes = runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else 0L
+                    } else 0L
+                } ?: 0L
+            }.getOrDefault(0L)
+
             val id = runCatching { ContentUris.parseId(uri) }.getOrDefault(0L)
             SavedScreenshot(
                 id = id,
                 uri = uri,
                 displayName = fileName,
                 dateAddedSeconds = System.currentTimeMillis() / 1000L,
-                sizeBytes = 0L,
+                sizeBytes = sizeBytes,
                 width = bitmap.width,
                 height = bitmap.height,
             )
@@ -137,12 +149,36 @@ class ScreenshotHelper(private val context: Context) {
             }.getOrNull()
         }
 
-    fun buildShareIntent(uri: Uri): Intent {
+    /**
+     * Builds a share intent backed by FileProvider cache copy (with MediaStore URI fallback)
+     * so recipients receive a clean read-granted PNG URI across all Android 11–17 targets.
+     */
+    fun buildShareIntent(uri: Uri, displayName: String? = null): Intent {
+        val shareUri = copyToShareFileProviderUri(uri, displayName) ?: uri
         return Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_STREAM, shareUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    private fun copyToShareFileProviderUri(sourceUri: Uri, displayName: String?): Uri? {
+        return runCatching {
+            val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
+            // Keep cache tidy (remove stale temp copies older than 1 hour)
+            val staleCutoff = System.currentTimeMillis() - 60L * 60L * 1000L
+            sharedDir.listFiles()?.forEach { f ->
+                if (f.lastModified() < staleCutoff) f.delete()
+            }
+            val safeName = (displayName ?: "screenshot_${System.currentTimeMillis()}.png")
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .let { if (it.endsWith(".png", ignoreCase = true)) it else "$it.png" }
+            val outFile = File(sharedDir, safeName)
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        }.getOrNull()
     }
 
     fun buildDeleteIntentSender(uri: Uri): IntentSender? {

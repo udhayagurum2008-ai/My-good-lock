@@ -1,7 +1,12 @@
 package com.example.core
 
 import android.content.Context
+import android.provider.Settings
+import android.widget.Toast
 import com.example.data.local.AppDatabase
+import com.example.data.local.ModuleFaultLogEntity
+import com.example.data.model.ModuleCatalog
+import com.example.data.model.VolumePanelConfig
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.repository.ModuleRepository
 import com.example.data.repository.Phase1Repository
@@ -9,18 +14,29 @@ import com.example.data.repository.Phase2Repository
 import com.example.data.repository.Phase3Repository
 import com.example.services.EdgeGlowOverlayController
 import com.example.services.EdgeTouchGuardOverlayController
+import com.example.services.ScreenshotPreviewOverlayController
 import com.example.services.VolumePanelOverlayController
-import android.provider.Settings
-import android.widget.Toast
-import com.example.data.model.ModuleCatalog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 
 /**
- * Lightweight manual dependency container (no Hilt overhead on budget phones).
+ * Lightweight manual dependency container (zero heavy reflection frameworks for budget-phone startup).
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Volatile
+    private var cachedPaused: Boolean = false
+
+    @Volatile
+    private var cachedVolumeEnabled: Boolean = false
+
+    @Volatile
+    private var cachedVolumeConfig: VolumePanelConfig = VolumePanelConfig()
 
     val database: AppDatabase by lazy { AppDatabase.build(appContext) }
     val preferencesRepository: AppPreferencesRepository by lazy {
@@ -31,10 +47,36 @@ class AppContainer(context: Context) {
         PermissionMonitor(appContext, deviceCapabilities)
     }
     val serviceRegistry: ActiveServiceRegistry by lazy { ActiveServiceRegistry() }
+    val appIconCache: AppIconCache by lazy { AppIconCache(appContext, maxEntries = 48) }
     val safetyNotificationHelper: SafetyNotificationHelper by lazy {
         SafetyNotificationHelper(appContext)
     }
     val screenshotHelper: ScreenshotHelper by lazy { ScreenshotHelper(appContext) }
+    val moduleFaultBoundary: ModuleFaultBoundary by lazy {
+        ModuleFaultBoundary(
+            onRecordFault = { moduleId, errorType, message ->
+                database.moduleFaultLogDao().insert(
+                    ModuleFaultLogEntity(
+                        moduleId = moduleId,
+                        errorType = errorType,
+                        message = message,
+                    ),
+                )
+                moduleRepository.recordModuleError(moduleId, "$errorType: $message")
+                // Keep log table bounded (30 days)
+                val cutoff = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+                database.moduleFaultLogDao().pruneOlderThan(cutoff)
+            },
+            onModuleDisabled = { moduleId ->
+                when (moduleId) {
+                    ModuleCatalog.ID_EDGE_GLOW -> edgeGlowOverlayController.removeGlow()
+                    ModuleCatalog.ID_VOLUME_PANEL -> volumePanelOverlayController.hide()
+                    ModuleCatalog.ID_EDGE_TOUCH_GUARD -> edgeTouchGuardOverlayController.removeAll()
+                    ModuleCatalog.ID_SCREENSHOT_TOOL -> screenshotPreviewOverlayController.hide()
+                }
+            },
+        )
+    }
     val edgeGlowOverlayController: EdgeGlowOverlayController by lazy {
         EdgeGlowOverlayController(appContext).also { controller ->
             serviceRegistry.registerOverlayCleanup("edge_glow") { controller.removeGlow() }
@@ -81,6 +123,15 @@ class AppContainer(context: Context) {
             onOpenCustomVolumePanel = { openCustomVolumePanelIfReady() },
         )
     }
+    val screenshotPreviewOverlayController: ScreenshotPreviewOverlayController by lazy {
+        ScreenshotPreviewOverlayController(
+            context = appContext,
+            screenshotHelper = screenshotHelper,
+            actionExecutor = systemActionExecutor,
+        ).also { controller ->
+            serviceRegistry.registerOverlayCleanup("screenshot_preview") { controller.hide() }
+        }
+    }
     val restoreAllManager: RestoreAllManager by lazy {
         RestoreAllManager(
             context = appContext,
@@ -90,6 +141,7 @@ class AppContainer(context: Context) {
             serviceRegistry = serviceRegistry,
             safetyNotificationHelper = safetyNotificationHelper,
             onRevertAudioSnapshot = { phase3Repository.revertSnapshotIfPresent() },
+            onTilesNeedRefresh = { pauseAllManager.requestTileRefresh() },
         )
     }
     val moduleRepository: ModuleRepository by lazy {
@@ -134,22 +186,58 @@ class AppContainer(context: Context) {
         )
     }
 
+    /**
+     * Begins lightweight reactive caching of volume-panel readiness & pause state
+     * so overlay triggers never call runBlocking on the main thread.
+     */
+    fun warmUpStateObservers() {
+        appScope.launch {
+            runCatching {
+                preferencesRepository.preferences.collect { prefs ->
+                    cachedPaused = prefs.isPaused
+                    cachedVolumeConfig = prefs.volumePanelConfig
+                }
+            }
+        }
+        appScope.launch {
+            runCatching {
+                database.moduleStateDao().observeAll().collect { states ->
+                    cachedVolumeEnabled = states.firstOrNull {
+                        it.moduleId == ModuleCatalog.ID_VOLUME_PANEL
+                    }?.enabled == true
+                }
+            }
+        }
+        appScope.launch {
+            runCatching { pauseAllManager.syncFromStore() }
+        }
+    }
+
     private fun openCustomVolumePanelIfReady(): Boolean {
         val accAttached = serviceRegistry.currentAccessibilityService() != null
         val overlayGranted = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
         if (!accAttached && !overlayGranted) return false
-        val ready = runCatching {
-            runBlocking {
+        if (cachedPaused || !cachedVolumeEnabled) {
+            // Double-check asynchronously only if cache might be cold
+            appScope.launch {
                 val prefs = preferencesRepository.preferences.first()
                 val mod = database.moduleStateDao().getById(ModuleCatalog.ID_VOLUME_PANEL)
-                if (prefs.isPaused || mod?.enabled != true) return@runBlocking false
-                volumePanelOverlayController.show(
-                    config = prefs.volumePanelConfig,
-                    useAccessibilityOverlay = accAttached,
-                )
-                true
+                cachedPaused = prefs.isPaused
+                cachedVolumeConfig = prefs.volumePanelConfig
+                cachedVolumeEnabled = mod?.enabled == true
+                if (!prefs.isPaused && mod?.enabled == true) {
+                    volumePanelOverlayController.show(
+                        config = prefs.volumePanelConfig,
+                        useAccessibilityOverlay = accAttached,
+                    )
+                }
             }
-        }.getOrDefault(false)
-        return ready
+            return false
+        }
+        volumePanelOverlayController.show(
+            config = cachedVolumeConfig,
+            useAccessibilityOverlay = accAttached,
+        )
+        return true
     }
 }

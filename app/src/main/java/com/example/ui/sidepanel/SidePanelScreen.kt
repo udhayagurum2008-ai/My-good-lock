@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -301,7 +302,7 @@ fun SidePanelScreen(
                 } else {
                     itemsIndexed(reorderList, key = { _, item -> item.id }) { index, item ->
                         val isDragged = draggedItemId == item.id
-                        val rowHeightPx = 190f
+                        var measuredRowHeightPx by remember { mutableFloatStateOf(168f) }
                         Surface(
                             color = if (isDragged) {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
@@ -315,6 +316,11 @@ fun SidePanelScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onSizeChanged { measured ->
+                                    if (measured.height > 0) {
+                                        measuredRowHeightPx = measured.height.toFloat() + 12f
+                                    }
+                                }
                                 .zIndex(if (isDragged) 1f else 0f)
                                 .graphicsLayer {
                                     translationY = if (isDragged) dragDeltaY else 0f
@@ -330,14 +336,15 @@ fun SidePanelScreen(
                                             dragDeltaY += dragAmount.y
                                             val currentIdx = reorderList.indexOfFirst { it.id == item.id }
                                             if (currentIdx == -1) return@detectDragGesturesAfterLongPress
-                                            if (dragDeltaY > rowHeightPx && currentIdx < reorderList.lastIndex) {
+                                            val step = measuredRowHeightPx.coerceAtLeast(96f)
+                                            if (dragDeltaY > step && currentIdx < reorderList.lastIndex) {
                                                 val moved = reorderList.removeAt(currentIdx)
                                                 reorderList.add(currentIdx + 1, moved)
-                                                dragDeltaY -= rowHeightPx
-                                            } else if (dragDeltaY < -rowHeightPx && currentIdx > 0) {
+                                                dragDeltaY -= step
+                                            } else if (dragDeltaY < -step && currentIdx > 0) {
                                                 val moved = reorderList.removeAt(currentIdx)
                                                 reorderList.add(currentIdx - 1, moved)
-                                                dragDeltaY += rowHeightPx
+                                                dragDeltaY += step
                                             }
                                         },
                                         onDragEnd = {

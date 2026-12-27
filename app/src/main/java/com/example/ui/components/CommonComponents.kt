@@ -299,7 +299,13 @@ fun ModuleCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     StatusBadge(status = item.status)
-                    if (!def.isImplemented) {
+                    if (!item.lastError.isNullOrBlank() && !item.isEnabled) {
+                        StatusPill(
+                            label = "Isolated fault",
+                            textColor = statusColors.danger,
+                            containerColor = statusColors.dangerContainer,
+                        )
+                    } else if (!def.isImplemented) {
                         StatusPill(
                             label = "Phase ${def.phase}",
                             textColor = statusColors.secondaryAccent,
@@ -527,7 +533,33 @@ fun ModuleDetailsSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            if (item.unsupportedReason != null) {
+            if (!item.lastError.isNullOrBlank()) {
+                Surface(
+                    color = statusColors.dangerContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = statusColors.danger)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Fault isolated (only this module was paused)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = statusColors.danger,
+                            )
+                            Text(
+                                text = item.lastError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            } else if (item.unsupportedReason != null) {
                 Surface(
                     color = statusColors.dangerContainer,
                     shape = RoundedCornerShape(14.dp),

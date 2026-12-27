@@ -127,9 +127,20 @@ fun NotificationHistoryScreen(
         }
     }
 
+    var activeCancellation by remember { mutableStateOf<CancellationSignal?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeCancellation?.cancel()
+            activeCancellation = null
+        }
+    }
+
     val launchBiometricPrompt: () -> Unit = {
         authError = null
+        activeCancellation?.cancel()
         val cancellation = CancellationSignal()
+        activeCancellation = cancellation
         runCatching {
             val prompt = BiometricPrompt.Builder(context)
                 .setTitle("Unlock notification history")
@@ -426,7 +437,7 @@ fun NotificationHistoryScreen(
                         OutlinedTextField(
                             value = state.searchQuery,
                             onValueChange = onSearchQueryChange,
-                            placeholder = { Text("Search notifications or apps…") },
+                            placeholder = { Text("Search keywords, text, or apps…") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (state.searchQuery.isNotEmpty()) {
@@ -745,21 +756,27 @@ private fun BankingExclusionPromptDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                detectedApps.take(6).forEach { app ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = selections[app.packageName] == true,
-                            onCheckedChange = { checked -> selections[app.packageName] = checked },
-                        )
-                        Text(
-                            text = app.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(minOf(240, (detectedApps.size * 48).coerceAtLeast(48)).dp),
+                ) {
+                    items(detectedApps, key = { it.packageName }) { app ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = selections[app.packageName] == true,
+                                onCheckedChange = { checked -> selections[app.packageName] = checked },
+                            )
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

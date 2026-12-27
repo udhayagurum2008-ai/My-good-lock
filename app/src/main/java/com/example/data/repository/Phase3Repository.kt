@@ -52,12 +52,27 @@ class Phase3Repository(
         }.getOrDefault(LiveAudioLevels())
     }
 
-    fun setStreamVolume(streamType: Int, value: Int) {
-        val am = audioManager ?: return
-        runCatching {
-            val max = am.getStreamMaxVolume(streamType)
-            am.setStreamVolume(streamType, value.coerceIn(0, max), 0)
+    /**
+     * Checks NotificationManager.isNotificationPolicyAccessGranted BEFORE adjusting
+     * DND-protected Ring/Notification streams to/from 0 or Silent mode.
+     * Returns false if DND policy access is required but missing.
+     */
+    fun setStreamVolume(streamType: Int, value: Int): Boolean {
+        val am = audioManager ?: return false
+        val max = runCatching { am.getStreamMaxVolume(streamType) }.getOrDefault(15)
+        val clamped = value.coerceIn(0, max)
+        val isDndProtectedStream = streamType == AudioManager.STREAM_RING ||
+            streamType == AudioManager.STREAM_NOTIFICATION
+        if (isDndProtectedStream && !isDndGranted()) {
+            val currentRinger = runCatching { am.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+            if (clamped == 0 || currentRinger == AudioManager.RINGER_MODE_SILENT) {
+                return false
+            }
         }
+        return runCatching {
+            am.setStreamVolume(streamType, clamped, 0)
+            true
+        }.getOrDefault(false)
     }
 
     fun isDndGranted(): Boolean {
@@ -125,7 +140,7 @@ class Phase3Repository(
     suspend fun applySoundMode(profile: SoundModeProfileEntity): SoundModeApplyResult {
         val am = audioManager ?: return SoundModeApplyResult.Error("Audio service unavailable on this phone.")
 
-        // Golden Rule 4: capture original levels before the first profile change
+        // Snapshot original levels before first profile switch
         val existing = soundSnapshotDao.getSnapshot()
         if (existing == null) {
             val current = readLiveAudioLevels()
@@ -144,23 +159,26 @@ class Phase3Repository(
             soundSnapshotDao.save(existing.copy(appliedModeId = profile.id))
         }
 
+        val dndGranted = isDndGranted()
         var silentSkipped = false
         val targetRinger = profile.ringerMode
-        if (targetRinger == AudioManager.RINGER_MODE_SILENT && !isDndGranted()) {
-            // Fall back to Vibrate instead of failing silently
+        if (targetRinger == AudioManager.RINGER_MODE_SILENT && !dndGranted) {
             silentSkipped = true
             runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
         } else {
             runCatching { am.ringerMode = targetRinger }
         }
 
-        // Apply percentages cleanly to each stream
         runCatching {
             setStreamPercent(am, AudioManager.STREAM_MUSIC, profile.mediaPercent)
             setStreamPercent(am, AudioManager.STREAM_ALARM, profile.alarmPercent)
-            if (targetRinger == AudioManager.RINGER_MODE_NORMAL || isDndGranted()) {
+            if (dndGranted || (targetRinger == AudioManager.RINGER_MODE_NORMAL &&
+                    profile.ringPercent > 0 && profile.notificationPercent > 0)
+            ) {
                 setStreamPercent(am, AudioManager.STREAM_RING, profile.ringPercent)
                 setStreamPercent(am, AudioManager.STREAM_NOTIFICATION, profile.notificationPercent)
+            } else if (!dndGranted && (profile.ringPercent == 0 || profile.notificationPercent == 0)) {
+                silentSkipped = true
             }
         }.onFailure { err ->
             return SoundModeApplyResult.Error(err.message ?: "Could not update volume levels.")
@@ -175,8 +193,9 @@ class Phase3Repository(
     suspend fun revertSnapshotIfPresent(): Boolean {
         val snap = soundSnapshotDao.getSnapshot() ?: return false
         val am = audioManager ?: return false
+        val dndGranted = isDndGranted()
         runCatching {
-            if (snap.ringerMode != AudioManager.RINGER_MODE_SILENT || isDndGranted()) {
+            if (snap.ringerMode != AudioManager.RINGER_MODE_SILENT || dndGranted) {
                 am.ringerMode = snap.ringerMode
             } else {
                 am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
@@ -187,20 +206,26 @@ class Phase3Repository(
                 0,
             )
             am.setStreamVolume(
-                AudioManager.STREAM_RING,
-                snap.ringVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_RING)),
-                0,
-            )
-            am.setStreamVolume(
-                AudioManager.STREAM_NOTIFICATION,
-                snap.notificationVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION)),
-                0,
-            )
-            am.setStreamVolume(
                 AudioManager.STREAM_ALARM,
                 snap.alarmVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_ALARM)),
                 0,
             )
+            if (dndGranted || snap.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                if (snap.ringVolume > 0 || dndGranted) {
+                    am.setStreamVolume(
+                        AudioManager.STREAM_RING,
+                        snap.ringVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_RING)),
+                        0,
+                    )
+                }
+                if (snap.notificationVolume > 0 || dndGranted) {
+                    am.setStreamVolume(
+                        AudioManager.STREAM_NOTIFICATION,
+                        snap.notificationVolume.coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION)),
+                        0,
+                    )
+                }
+            }
         }
         soundSnapshotDao.clear()
         return true

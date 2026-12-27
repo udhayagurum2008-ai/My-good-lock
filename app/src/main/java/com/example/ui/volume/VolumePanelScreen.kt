@@ -242,6 +242,23 @@ fun VolumePanelScreen(
                                     }
                                 }
                             }
+                            if (!state.dndGranted) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Silent mode requires Do Not Disturb access.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = statusColors.warning,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    androidx.compose.material3.TextButton(onClick = onOpenPermissions) {
+                                        Text("Allow", color = statusColors.warning)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

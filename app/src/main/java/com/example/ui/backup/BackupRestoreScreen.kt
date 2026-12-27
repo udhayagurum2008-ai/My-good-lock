@@ -325,8 +325,8 @@ fun BackupRestoreScreen(
                             isBusy = true
                             val result = manager.applyBackup(preview)
                             isBusy = false
-                            result.onSuccess {
-                                val msg = "Backup restored successfully."
+                            result.onSuccess { summary ->
+                                val msg = "Restored ${summary.gestureBindings} gesture(s), ${summary.sidePanelItems} panel item(s), ${summary.excludedNotificationApps} exclusion(s), and ${summary.soundModes} sound mode(s)."
                                 lastStatusMessage = true to msg
                                 onFeedback(msg)
                             }.onFailure { err ->

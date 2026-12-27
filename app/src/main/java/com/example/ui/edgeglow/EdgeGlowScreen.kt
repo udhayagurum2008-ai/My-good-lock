@@ -1,5 +1,6 @@
 package com.example.ui.edgeglow
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -187,16 +188,32 @@ fun EdgeGlowScreen(
                 }
 
                 item(key = "preview") {
-                    Button(
-                        onClick = onTestGlow,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edge_glow_test_button"),
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, statusColors.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test glow")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            EdgeGlowMiniPreview(config = state.config)
+                            Button(
+                                onClick = onTestGlow,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edge_glow_test_button"),
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Test glow now")
+                            }
+                        }
                     }
                 }
 
@@ -444,6 +461,75 @@ fun EdgeGlowScreen(
                 onToggleSelectedApp(app, !currentlySelected)
             },
             onDismiss = { showAppPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun EdgeGlowMiniPreview(config: EdgeGlowConfig) {
+    val reduceMotion = com.example.ui.theme.LocalReduceMotion.current
+    val baseColor = Color(config.colorHex)
+    val screenBg = MaterialTheme.colorScheme.background
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "edge_glow_preview")
+    val angle = if (reduceMotion) {
+        0f
+    } else {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(
+                    durationMillis = config.speed.durationMs.toInt().coerceAtLeast(800),
+                    easing = androidx.compose.animation.core.LinearEasing,
+                ),
+            ),
+            label = "edge_glow_sweep_angle",
+        ).value
+    }
+
+    androidx.compose.foundation.Canvas(
+        modifier = Modifier.size(width = 116.dp, height = 196.dp),
+    ) {
+        val strokePx = config.thicknessDp.dp.toPx().coerceIn(3f, 14f) * 0.72f
+        val inset = strokePx
+        val cr = androidx.compose.ui.geometry.CornerRadius(24f, 24f)
+        drawRoundRect(color = screenBg, cornerRadius = cr)
+
+        val colors = intArrayOf(
+            android.graphics.Color.argb(255, (baseColor.red * 255).toInt(), (baseColor.green * 255).toInt(), (baseColor.blue * 255).toInt()),
+            android.graphics.Color.rgb(0x81, 0x8C, 0xF8),
+            android.graphics.Color.argb(40, (baseColor.red * 255).toInt(), (baseColor.green * 255).toInt(), (baseColor.blue * 255).toInt()),
+            android.graphics.Color.argb(255, (baseColor.red * 255).toInt(), (baseColor.green * 255).toInt(), (baseColor.blue * 255).toInt()),
+        )
+        val sweep = android.graphics.SweepGradient(
+            size.width / 2f,
+            size.height / 2f,
+            colors,
+            floatArrayOf(0f, 0.30f, 0.65f, 1f),
+        )
+        val matrix = android.graphics.Matrix().apply {
+            setRotate(angle, size.width / 2f, size.height / 2f)
+        }
+        sweep.setLocalMatrix(matrix)
+
+        drawRoundRect(
+            brush = androidx.compose.ui.graphics.ShaderBrush(sweep),
+            topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(size.width - inset * 2f, size.height - inset * 2f),
+            cornerRadius = cr,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
+        )
+        drawRoundRect(
+            color = Color(0xFF272C3A),
+            topLeft = androidx.compose.ui.geometry.Offset(1.5f, 1.5f),
+            size = androidx.compose.ui.geometry.Size(size.width - 3f, size.height - 3f),
+            cornerRadius = cr,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
+        )
+        drawCircle(
+            color = Color(0xFF272C3A),
+            radius = 4f,
+            center = androidx.compose.ui.geometry.Offset(size.width / 2f, 16f),
         )
     }
 }

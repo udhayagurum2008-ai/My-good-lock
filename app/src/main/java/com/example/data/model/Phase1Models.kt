@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.ui.graphics.vector.ImageVector
 
 enum class GestureSide(val label: String) {
@@ -50,6 +52,8 @@ enum class QuickActionType(
     VOLUME_UP("Volume up", Icons.AutoMirrored.Rounded.VolumeUp),
     VOLUME_DOWN("Volume down", Icons.AutoMirrored.Rounded.VolumeDown),
     VOLUME_PANEL("Volume panel", Icons.Rounded.Settings),
+    SIDE_PANEL("Side panel", Icons.Rounded.ViewSidebar, availableForSidePanel = false),
+    CALCULATOR("Calculator", Icons.Rounded.Calculate, availableForSidePanel = true),
     OPEN_APP("Open an app", Icons.Rounded.Apps, availableForSidePanel = false),
     OPEN_MY_GOOD_LOCK("Open My Good Lock", Icons.Rounded.Apps, availableForSidePanel = true),
     PAUSE_ALL("Pause all", Icons.Rounded.PauseCircle, availableForSidePanel = true);

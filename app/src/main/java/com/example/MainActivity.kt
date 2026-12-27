@@ -96,24 +96,57 @@ private const val ROUTE_MEDIA_CLEANER = "media_cleaner"
 private const val ROUTE_BACKUP_RESTORE = "backup_restore"
 
 class MainActivity : ComponentActivity() {
+
+    private val pendingScreenshotAction = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val appContainer = (application as MyGoodLockApp).container
+        consumeScreenshotIntent(intent)
 
         setContent {
             val mainViewModel: MainViewModel = viewModel(
                 factory = MainViewModel.Factory(appContainer),
             )
             val state by mainViewModel.uiState.collectAsStateWithLifecycle()
+            val pendingShot by pendingScreenshotAction.collectAsStateWithLifecycle()
 
             MyGoodLockTheme(followWallpaperAccent = state.followWallpaperAccent) {
                 MyGoodLockRoot(
                     appContainer = appContainer,
                     viewModel = mainViewModel,
+                    pendingScreenshotAction = pendingShot,
+                    onConsumeScreenshotAction = { pendingScreenshotAction.value = null },
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeScreenshotIntent(intent)
+    }
+
+    private fun consumeScreenshotIntent(intent: android.content.Intent?) {
+        val cropUri = intent?.getStringExtra(EXTRA_OPEN_SCREENSHOT_CROP_URI)
+        val deleteUri = intent?.getStringExtra(EXTRA_OPEN_SCREENSHOT_DELETE_URI)
+        when {
+            !cropUri.isNullOrBlank() -> {
+                pendingScreenshotAction.value = EXTRA_OPEN_SCREENSHOT_CROP_URI to cropUri
+                intent.removeExtra(EXTRA_OPEN_SCREENSHOT_CROP_URI)
+            }
+            !deleteUri.isNullOrBlank() -> {
+                pendingScreenshotAction.value = EXTRA_OPEN_SCREENSHOT_DELETE_URI to deleteUri
+                intent.removeExtra(EXTRA_OPEN_SCREENSHOT_DELETE_URI)
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_SCREENSHOT_CROP_URI = "extra_open_screenshot_crop_uri"
+        const val EXTRA_OPEN_SCREENSHOT_DELETE_URI = "extra_open_screenshot_delete_uri"
     }
 }
 
@@ -121,6 +154,8 @@ class MainActivity : ComponentActivity() {
 private fun MyGoodLockRoot(
     appContainer: AppContainer,
     viewModel: MainViewModel,
+    pendingScreenshotAction: Pair<String, String>? = null,
+    onConsumeScreenshotAction: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
@@ -150,6 +185,14 @@ private fun MyGoodLockRoot(
     LaunchedEffect(Unit) {
         viewModel.events.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(pendingScreenshotAction) {
+        if (pendingScreenshotAction != null && currentRoute != ROUTE_SCREENSHOT_TOOL) {
+            navController.navigate(ROUTE_SCREENSHOT_TOOL) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -316,6 +359,8 @@ private fun MyGoodLockRoot(
                         ScreenshotToolScreen(
                             state = screenshotState,
                             viewModel = vm,
+                            pendingAction = pendingScreenshotAction,
+                            onConsumePendingAction = onConsumeScreenshotAction,
                             onBack = { navController.popBackStack() },
                             onOpenPermissions = { navigateTo(AppDestination.PERMISSIONS) },
                         )

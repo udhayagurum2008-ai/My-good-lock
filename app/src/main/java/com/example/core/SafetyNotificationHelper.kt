@@ -84,6 +84,15 @@ class SafetyNotificationHelper(private val context: Context) {
             .addAction(R.drawable.ic_pause_tile, actionLabel, actionPending)
             .build()
 
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+
         return runCatching {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
             true

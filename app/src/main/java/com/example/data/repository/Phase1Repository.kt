@@ -148,10 +148,11 @@ class Phase1Repository(
     suspend fun seedDefaultSidePanelToolsIfEmpty() {
         if (sidePanelItemDao.getAll().isNotEmpty()) return
         val tools = listOf(
-            QuickActionType.SCREENSHOT,
             QuickActionType.TORCH,
-            QuickActionType.VOLUME_PANEL,
+            QuickActionType.SCREENSHOT,
             QuickActionType.LOCK_SCREEN,
+            QuickActionType.VOLUME_PANEL,
+            QuickActionType.CALCULATOR,
             QuickActionType.PAUSE_ALL,
         )
         tools.forEachIndexed { index, tool ->

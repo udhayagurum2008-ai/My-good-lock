@@ -4,19 +4,25 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.example.R
+import com.example.core.AppIconCache
+import com.example.core.MotionUtils
 import com.example.core.SystemActionExecutor
 import com.example.data.local.SidePanelItemEntity
 import com.example.data.model.GestureSide
@@ -30,12 +36,14 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * Slim edge tab + slide-out dark glass Side Panel overlay displaying favourite apps & tools.
- * Immediately cleared by Pause all, screen off, or outside tap.
+ * Slim edge tab + slide-out Dark Utility Studio glass Side Panel overlay displaying
+ * favorite apps (cached via AppIconCache LRU) & crisp quick tools.
+ * Outside tap, Back key, Pause all, or screen off dismisses cleanly.
  */
 class SidePanelOverlayController(
     private val service: AccessibilityService,
     private val actionExecutor: SystemActionExecutor,
+    private val iconCache: AppIconCache,
     private val scope: CoroutineScope,
     private val onFeedback: (String) -> Unit,
 ) {
@@ -119,7 +127,7 @@ class SidePanelOverlayController(
         }
         val bar = View(service)
         val barLp = FrameLayout.LayoutParams(
-            dpToPx(6f),
+            dpToPx(5f),
             FrameLayout.LayoutParams.MATCH_PARENT,
             if (config.side == GestureSide.LEFT) Gravity.START else Gravity.END,
         )
@@ -139,7 +147,7 @@ class SidePanelOverlayController(
             } else {
                 floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
             }
-            setColor(Color.argb(alphaInt, 0xE9, 0xEF, 0xF5))
+            setColor(Color.argb(alphaInt, 0x4F, 0xD1, 0xC5))
         }
         val lp = bar.layoutParams as? FrameLayout.LayoutParams ?: return
         lp.gravity = if (config.side == GestureSide.LEFT) Gravity.START else Gravity.END
@@ -148,8 +156,18 @@ class SidePanelOverlayController(
 
     fun openPanel() {
         closePanel()
-        val backdrop = FrameLayout(service).apply {
-            setBackgroundColor(Color.argb(110, 0, 0, 0))
+        // Focusable backdrop ONLY while open so hardware/gesture Back dismisses cleanly.
+        val backdrop = object : FrameLayout(service) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    closePanel()
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
+            isFocusableInTouchMode = true
+            setBackgroundColor(Color.argb(120, 0, 0, 0))
             setOnClickListener { closePanel() }
         }
 
@@ -157,24 +175,40 @@ class SidePanelOverlayController(
             orientation = LinearLayout.VERTICAL
             val pad = dpToPx(12f)
             setPadding(pad, pad, pad, pad)
-            elevation = dpToPx(10f).toFloat()
+            elevation = dpToPx(12f).toFloat()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpToPx(24f).toFloat()
                 setColor(Color.parseColor("#E6161922"))
                 setStroke(dpToPx(1f), Color.parseColor("#33FFFFFF"))
             }
-            // Prevent clicks inside card from dismissing backdrop
             setOnClickListener { }
         }
 
+        val headerRow = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(6f), dpToPx(2f), dpToPx(2f), dpToPx(8f))
+        }
         val title = TextView(service).apply {
             text = "Side Panel"
-            setTextColor(Color.parseColor("#FFE9EFF5"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dpToPx(6f), dpToPx(2f), dpToPx(6f), dpToPx(8f))
+            setTextColor(Color.parseColor("#F3F4F6"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        card.addView(title)
+        val closeIcon = TextView(service).apply {
+            text = "×"
+            setTextColor(Color.parseColor("#9CA3AF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            gravity = Gravity.CENTER
+            minimumWidth = dpToPx(36f)
+            minimumHeight = dpToPx(36f)
+            setOnClickListener { closePanel() }
+        }
+        headerRow.addView(title)
+        headerRow.addView(closeIcon)
+        card.addView(headerRow)
 
         val listContainer = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -183,7 +217,7 @@ class SidePanelOverlayController(
         if (items.isEmpty()) {
             val emptyText = TextView(service).apply {
                 text = "Add apps or tools inside My Good Lock."
-                setTextColor(Color.parseColor("#FF9EB0C4"))
+                setTextColor(Color.parseColor("#9CA3AF"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dpToPx(6f), dpToPx(8f), dpToPx(6f), dpToPx(8f))
             }
@@ -214,7 +248,7 @@ class SidePanelOverlayController(
 
         val screenHeight = currentScreenHeightPx()
         val cardParams = FrameLayout.LayoutParams(
-            dpToPx(196f),
+            dpToPx(204f),
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply {
             gravity = if (config.side == GestureSide.LEFT) {
@@ -227,14 +261,11 @@ class SidePanelOverlayController(
         }
         card.minimumHeight = dpToPx(96f)
         val maxHeight = (screenHeight * 0.65f).roundToInt()
-        scroll.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply {
-            height = ViewGroup.LayoutParams.WRAP_CONTENT
-        }
         if (items.size > 7) {
-            scroll.layoutParams.height = maxHeight
+            scroll.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                maxHeight,
+            )
         }
 
         backdrop.addView(card, cardParams)
@@ -243,8 +274,7 @@ class SidePanelOverlayController(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         )
 
@@ -254,6 +284,18 @@ class SidePanelOverlayController(
         }.getOrDefault(false)
         if (added) {
             panelBackdropView = backdrop
+            backdrop.requestFocus()
+            if (!MotionUtils.shouldReduceMotion(service)) {
+                val slideFrom = if (config.side == GestureSide.LEFT) -dpToPx(48f).toFloat() else dpToPx(48f).toFloat()
+                card.translationX = slideFrom
+                card.alpha = 0f
+                card.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(200L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
         }
     }
 
@@ -262,13 +304,14 @@ class SidePanelOverlayController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dpToPx(48f)
-            val hPad = dpToPx(8f)
-            val vPad = dpToPx(6f)
+            val hPad = dpToPx(10f)
+            val vPad = dpToPx(7f)
             setPadding(hPad, vPad, hPad, vPad)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpToPx(12f).toFloat()
-                setColor(Color.parseColor("#FF1C2531"))
+                cornerRadius = dpToPx(14f).toFloat()
+                setColor(Color.parseColor("#1E222E"))
+                setStroke(dpToPx(1f), Color.parseColor("#272C3A"))
             }
             setOnClickListener {
                 closePanel()
@@ -296,23 +339,23 @@ class SidePanelOverlayController(
         if (item.kind == SidePanelKinds.APP && !item.packageName.isNullOrBlank()) {
             val pkg = item.packageName
             scope.launch {
-                val drawable = withContext(Dispatchers.IO) {
-                    runCatching { service.packageManager.getApplicationIcon(pkg) }.getOrNull()
-                }
+                val drawable = withContext(Dispatchers.IO) { iconCache.get(pkg) }
                 if (drawable != null) {
                     iconView.setImageDrawable(drawable)
                 } else {
-                    iconView.setImageResource(android.R.drawable.sym_def_app_icon)
+                    iconView.setImageResource(R.drawable.ic_tool_apps)
                 }
             }
         } else {
-            iconView.setImageResource(android.R.drawable.ic_menu_manage)
-            iconView.setColorFilter(Color.parseColor("#FF4CC9F0"))
+            val action = QuickActionType.fromName(item.actionType)
+            iconView.setImageResource(toolIconRes(action))
+            val tintHex = if (action == QuickActionType.PAUSE_ALL) "#F87171" else "#4FD1C5"
+            iconView.setColorFilter(Color.parseColor(tintHex))
         }
 
         val label = TextView(service).apply {
             text = item.label
-            setTextColor(Color.parseColor("#FFE9EFF5"))
+            setTextColor(Color.parseColor("#F3F4F6"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -322,7 +365,7 @@ class SidePanelOverlayController(
         row.addView(iconView)
         row.addView(label)
 
-        val wrapper = FrameLayout(service).apply {
+        return FrameLayout(service).apply {
             setPadding(0, dpToPx(3f), 0, dpToPx(3f))
             addView(
                 row,
@@ -332,11 +375,28 @@ class SidePanelOverlayController(
                 ),
             )
         }
-        return wrapper
+    }
+
+    private fun toolIconRes(action: QuickActionType): Int = when (action) {
+        QuickActionType.TORCH -> R.drawable.ic_tile_torch
+        QuickActionType.SCREENSHOT -> R.drawable.ic_tile_screenshot
+        QuickActionType.LOCK_SCREEN -> R.drawable.ic_tile_lock
+        QuickActionType.VOLUME_PANEL,
+        QuickActionType.VOLUME_UP,
+        QuickActionType.VOLUME_DOWN,
+        -> R.drawable.ic_tool_volume
+        QuickActionType.CALCULATOR -> R.drawable.ic_tool_calculator
+        QuickActionType.PAUSE_ALL -> R.drawable.ic_pause_tile
+        QuickActionType.BACK -> R.drawable.ic_tool_back
+        QuickActionType.HOME -> R.drawable.ic_tool_home
+        QuickActionType.NOTIFICATIONS -> R.drawable.ic_tool_notifications
+        QuickActionType.QUICK_PANEL -> R.drawable.ic_tile_sound_mode
+        else -> R.drawable.ic_tool_apps
     }
 
     fun closePanel() {
         val view = panelBackdropView ?: return
+        runCatching { view.animate().cancel() }
         runCatching { windowManager.removeViewImmediate(view) }
         panelBackdropView = null
     }

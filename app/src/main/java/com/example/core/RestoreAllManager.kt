@@ -26,13 +26,10 @@ class RestoreAllManager(
     private val serviceRegistry: ActiveServiceRegistry,
     private val safetyNotificationHelper: SafetyNotificationHelper,
     private val onRevertAudioSnapshot: (suspend () -> Boolean)? = null,
+    private val onTilesNeedRefresh: (() -> Unit)? = null,
 ) {
     val savedSettingsCount: Flow<Int> = savedSystemSettingDao.observeCount()
 
-    /**
-     * Captures the original value of a Settings.{System,Secure,Global} key
-     * if it has not already been backed up.
-     */
     suspend fun saveOriginalIfAbsent(
         namespace: String,
         key: String,
@@ -84,18 +81,18 @@ class RestoreAllManager(
             }
         }
 
-        // Revert saved Sound Modes audio snapshot if one is active
         val audioReverted = runCatching { onRevertAudioSnapshot?.invoke() ?: false }.getOrDefault(false)
         if (audioReverted) {
             restored++
         }
 
-        // Stop overlays/hooks and turn off all modules
         serviceRegistry.pauseAndClearAll()
         moduleStateDao.disableAll()
         preferencesRepository.setSafetyNotificationEnabled(false)
         preferencesRepository.recordRestoreTimestamp()
+        serviceRegistry.notifyResumed()
         safetyNotificationHelper.cancel()
+        onTilesNeedRefresh?.invoke()
 
         return RestoreSummary(
             restoredSystemSettings = restored,

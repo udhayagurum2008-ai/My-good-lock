@@ -6,9 +6,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Weak-reference registry connecting PauseAllManager to the single shared
+ * Thread-safe weak-reference registry connecting PauseAllManager to the single shared
  * Accessibility Service and Notification Listener Service.
  * Ensures one module failing never crashes another and Pause all stops hooks instantly.
  */
@@ -20,10 +21,16 @@ class ActiveServiceRegistry {
     private val _notificationListenerConnected = MutableStateFlow(false)
     val notificationListenerConnected: StateFlow<Boolean> = _notificationListenerConnected.asStateFlow()
 
+    private val _isPaused = MutableStateFlow(false)
+    val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
+
+    @Volatile
     private var accessibilityRef: WeakReference<MyGoodLockAccessibilityService>? = null
+
+    @Volatile
     private var notificationListenerRef: WeakReference<MyGoodLockNotificationListenerService>? = null
 
-    private val overlayCleanups = mutableMapOf<String, () -> Unit>()
+    private val overlayCleanups = ConcurrentHashMap<String, () -> Unit>()
 
     fun attachAccessibility(service: MyGoodLockAccessibilityService) {
         accessibilityRef = WeakReference(service)
@@ -59,15 +66,35 @@ class ActiveServiceRegistry {
      * Immediately removes every registered overlay and tells shared services to stand down.
      */
     fun pauseAndClearAll() {
+        _isPaused.value = true
         overlayCleanups.values.forEach { cleanup ->
-            runCatching { cleanup() }
+            try {
+                cleanup()
+            } catch (_: Throwable) {
+                // Guard against IllegalArgumentException if view already detached.
+            }
         }
-        runCatching { accessibilityRef?.get()?.onGlobalPauseChanged(paused = true) }
-        runCatching { notificationListenerRef?.get()?.onGlobalPauseChanged(paused = true) }
+        try {
+            accessibilityRef?.get()?.onGlobalPauseChanged(paused = true)
+        } catch (_: Throwable) {
+        }
+        try {
+            notificationListenerRef?.get()?.onGlobalPauseChanged(paused = true)
+        } catch (_: Throwable) {
+        }
     }
 
     fun notifyResumed() {
-        runCatching { accessibilityRef?.get()?.onGlobalPauseChanged(paused = false) }
-        runCatching { notificationListenerRef?.get()?.onGlobalPauseChanged(paused = false) }
+        _isPaused.value = false
+        try {
+            accessibilityRef?.get()?.onGlobalPauseChanged(paused = false)
+        } catch (_: Throwable) {
+        }
+        try {
+            notificationListenerRef?.get()?.onGlobalPauseChanged(paused = false)
+        } catch (_: Throwable) {
+        }
     }
+
+    fun registeredCleanupCount(): Int = overlayCleanups.size
 }

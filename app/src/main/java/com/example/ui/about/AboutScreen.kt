@@ -26,13 +26,17 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -49,6 +54,7 @@ import com.example.R
 import com.example.ui.main.MainUiState
 import com.example.ui.theme.LocalStatusColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
     state: MainUiState,
@@ -59,33 +65,49 @@ fun AboutScreen(
     val statusColors = LocalStatusColors.current
     val caps = state.deviceCapabilities
     var showLicensesDialog by remember { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter,
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
     ) {
-        LazyColumn(
+        LargeTopAppBar(
+            title = {
+                Column {
+                    Text(text = "About", maxLines = 1)
+                    if (scrollBehavior.state.collapsedFraction < 0.5f) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) • Dark Utility Studio",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = statusColors.mutedText,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+            scrollBehavior = scrollBehavior,
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .testTag("about_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .weight(1f),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            item(key = "header") {
-                Column {
-                    Text(
-                        text = "About",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME} (versionCode ${BuildConfig.VERSION_CODE}) • Edition 2.0 • Complete",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColors.mutedText,
-                    )
-                }
-            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp)
+                    .testTag("about_list"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
 
             item(key = "disclaimer") {
                 Surface(
@@ -272,6 +294,7 @@ fun AboutScreen(
                 }
             }
         }
+    }
     }
 
     if (showLicensesDialog) {

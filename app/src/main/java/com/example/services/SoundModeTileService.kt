@@ -71,6 +71,14 @@ class SoundModeTileService : TileService() {
     private suspend fun renderTile() {
         val tile = qsTile ?: return
         val app = application as? MyGoodLockApp ?: return
+        val isPaused = app.container.preferencesRepository.preferences.first().isPaused
+        tile.label = getString(R.string.sound_mode_tile_label)
+        if (isPaused) {
+            tile.state = Tile.STATE_INACTIVE
+            tile.subtitle = "Paused"
+            tile.updateTile()
+            return
+        }
         val repo = app.container.phase3Repository
         val activeSnap = repo.activeSnapshot.first()
         val activeName = if (activeSnap != null) {
@@ -78,7 +86,6 @@ class SoundModeTileService : TileService() {
         } else {
             null
         }
-        tile.label = getString(R.string.sound_mode_tile_label)
         if (activeName != null) {
             tile.state = Tile.STATE_ACTIVE
             tile.subtitle = activeName

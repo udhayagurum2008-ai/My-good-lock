@@ -136,7 +136,7 @@ fun ScreenshotCropScreen(
                 )
             }
 
-            BoxWithConstraints(
+            androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
