@@ -80,6 +80,7 @@ object BackupCodec {
                     put("heightDp", prefs.gestureConfig.heightDp.toDouble())
                     put("widthDp", prefs.gestureConfig.widthDp.toDouble())
                     put("transparencyPercent", prefs.gestureConfig.transparencyPercent.toDouble())
+                    put("handleColorHex", prefs.gestureConfig.handleColorHex)
                     put("hideInGames", prefs.gestureConfig.hideInGames)
                     put("showFeedbackPill", prefs.gestureConfig.showFeedbackPill)
                 })
@@ -87,7 +88,10 @@ object BackupCodec {
                     put("side", prefs.sidePanelConfig.side.name)
                     put("verticalPositionPercent", prefs.sidePanelConfig.verticalPositionPercent.toDouble())
                     put("tabHeightDp", prefs.sidePanelConfig.tabHeightDp.toDouble())
+                    put("tabWidthDp", prefs.sidePanelConfig.tabWidthDp.toDouble())
                     put("transparencyPercent", prefs.sidePanelConfig.transparencyPercent.toDouble())
+                    put("tabColorHex", prefs.sidePanelConfig.tabColorHex)
+                    put("showTab", prefs.sidePanelConfig.showTab)
                 })
                 put("edgeGlowConfig", JSONObject().apply {
                     put("colorHex", prefs.edgeGlowConfig.colorHex)
@@ -211,7 +215,8 @@ object BackupCodec {
                 verticalPositionPercent = g.optDouble("verticalPositionPercent", 0.55).toFloat().coerceIn(0.15f, 0.85f),
                 heightDp = g.optDouble("heightDp", 180.0).toFloat().coerceIn(60f, 340f),
                 widthDp = g.optDouble("widthDp", 18.0).toFloat().coerceIn(8f, 36f),
-                transparencyPercent = g.optDouble("transparencyPercent", 0.65).toFloat().coerceIn(0f, 0.95f),
+                transparencyPercent = g.optDouble("transparencyPercent", 0.65).toFloat().coerceIn(0f, 1f),
+                handleColorHex = g.optLong("handleColorHex", 0xFF4FD1C5L),
                 hideInGames = g.optBoolean("hideInGames", true),
                 showFeedbackPill = g.optBoolean("showFeedbackPill", true),
             )
@@ -222,7 +227,10 @@ object BackupCodec {
                 side = runCatching { GestureSide.valueOf(sp.optString("side")) }.getOrDefault(GestureSide.RIGHT),
                 verticalPositionPercent = sp.optDouble("verticalPositionPercent", 0.45).toFloat().coerceIn(0.15f, 0.85f),
                 tabHeightDp = sp.optDouble("tabHeightDp", 110.0).toFloat().coerceIn(60f, 200f),
-                transparencyPercent = sp.optDouble("transparencyPercent", 0.35).toFloat().coerceIn(0f, 0.9f),
+                tabWidthDp = sp.optDouble("tabWidthDp", 5.0).toFloat().coerceIn(2f, 12f),
+                transparencyPercent = sp.optDouble("transparencyPercent", 0.35).toFloat().coerceIn(0f, 1f),
+                tabColorHex = sp.optLong("tabColorHex", 0xFF4FD1C5L),
+                showTab = sp.optBoolean("showTab", true),
             )
         }
 

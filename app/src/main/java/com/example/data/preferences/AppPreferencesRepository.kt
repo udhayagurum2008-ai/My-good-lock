@@ -59,6 +59,7 @@ class AppPreferencesRepository(private val context: Context) {
         val GESTURE_HEIGHT_DP = floatPreferencesKey("gesture_height_dp")
         val GESTURE_WIDTH_DP = floatPreferencesKey("gesture_width_dp")
         val GESTURE_TRANSPARENCY = floatPreferencesKey("gesture_transparency")
+        val GESTURE_HANDLE_COLOR_HEX = longPreferencesKey("gesture_handle_color_hex")
         val GESTURE_HIDE_IN_GAMES = booleanPreferencesKey("gesture_hide_in_games")
         val GESTURE_FEEDBACK_PILL = booleanPreferencesKey("gesture_feedback_pill")
 
@@ -66,7 +67,10 @@ class AppPreferencesRepository(private val context: Context) {
         val SIDE_PANEL_SIDE = stringPreferencesKey("side_panel_side")
         val SIDE_PANEL_VERTICAL_POS = floatPreferencesKey("side_panel_vertical_pos")
         val SIDE_PANEL_TAB_HEIGHT_DP = floatPreferencesKey("side_panel_tab_height_dp")
+        val SIDE_PANEL_TAB_WIDTH_DP = floatPreferencesKey("side_panel_tab_width_dp")
         val SIDE_PANEL_TRANSPARENCY = floatPreferencesKey("side_panel_transparency")
+        val SIDE_PANEL_TAB_COLOR_HEX = longPreferencesKey("side_panel_tab_color_hex")
+        val SIDE_PANEL_SHOW_TAB = booleanPreferencesKey("side_panel_show_tab")
 
         // Phase 2: Notification History & Edge Glow
         val NOTIF_RETENTION_DAYS = intPreferencesKey("notif_retention_days")
@@ -106,6 +110,7 @@ class AppPreferencesRepository(private val context: Context) {
                 heightDp = prefs[Keys.GESTURE_HEIGHT_DP] ?: 180f,
                 widthDp = prefs[Keys.GESTURE_WIDTH_DP] ?: 18f,
                 transparencyPercent = prefs[Keys.GESTURE_TRANSPARENCY] ?: 0.65f,
+                handleColorHex = prefs[Keys.GESTURE_HANDLE_COLOR_HEX] ?: 0xFF4FD1C5L,
                 hideInGames = prefs[Keys.GESTURE_HIDE_IN_GAMES] ?: true,
                 showFeedbackPill = prefs[Keys.GESTURE_FEEDBACK_PILL] ?: true,
             ),
@@ -115,7 +120,10 @@ class AppPreferencesRepository(private val context: Context) {
                 }.getOrDefault(GestureSide.RIGHT),
                 verticalPositionPercent = prefs[Keys.SIDE_PANEL_VERTICAL_POS] ?: 0.45f,
                 tabHeightDp = prefs[Keys.SIDE_PANEL_TAB_HEIGHT_DP] ?: 110f,
+                tabWidthDp = prefs[Keys.SIDE_PANEL_TAB_WIDTH_DP] ?: 5f,
                 transparencyPercent = prefs[Keys.SIDE_PANEL_TRANSPARENCY] ?: 0.35f,
+                tabColorHex = prefs[Keys.SIDE_PANEL_TAB_COLOR_HEX] ?: 0xFF4FD1C5L,
+                showTab = prefs[Keys.SIDE_PANEL_SHOW_TAB] ?: true,
             ),
             followWallpaperAccent = prefs[Keys.FOLLOW_WALLPAPER_ACCENT] ?: false,
             notificationRetentionDays = prefs[Keys.NOTIF_RETENTION_DAYS] ?: 30,
@@ -187,7 +195,8 @@ class AppPreferencesRepository(private val context: Context) {
             prefs[Keys.GESTURE_VERTICAL_POS] = config.verticalPositionPercent.coerceIn(0.15f, 0.85f)
             prefs[Keys.GESTURE_HEIGHT_DP] = config.heightDp.coerceIn(60f, 340f)
             prefs[Keys.GESTURE_WIDTH_DP] = config.widthDp.coerceIn(8f, 36f)
-            prefs[Keys.GESTURE_TRANSPARENCY] = config.transparencyPercent.coerceIn(0f, 0.95f)
+            prefs[Keys.GESTURE_TRANSPARENCY] = config.transparencyPercent.coerceIn(0f, 1f)
+            prefs[Keys.GESTURE_HANDLE_COLOR_HEX] = config.handleColorHex
             prefs[Keys.GESTURE_HIDE_IN_GAMES] = config.hideInGames
             prefs[Keys.GESTURE_FEEDBACK_PILL] = config.showFeedbackPill
         }
@@ -198,7 +207,10 @@ class AppPreferencesRepository(private val context: Context) {
             prefs[Keys.SIDE_PANEL_SIDE] = config.side.name
             prefs[Keys.SIDE_PANEL_VERTICAL_POS] = config.verticalPositionPercent.coerceIn(0.15f, 0.85f)
             prefs[Keys.SIDE_PANEL_TAB_HEIGHT_DP] = config.tabHeightDp.coerceIn(60f, 200f)
-            prefs[Keys.SIDE_PANEL_TRANSPARENCY] = config.transparencyPercent.coerceIn(0f, 0.9f)
+            prefs[Keys.SIDE_PANEL_TAB_WIDTH_DP] = config.tabWidthDp.coerceIn(2f, 12f)
+            prefs[Keys.SIDE_PANEL_TRANSPARENCY] = config.transparencyPercent.coerceIn(0f, 1f)
+            prefs[Keys.SIDE_PANEL_TAB_COLOR_HEX] = config.tabColorHex
+            prefs[Keys.SIDE_PANEL_SHOW_TAB] = config.showTab
         }
     }
 

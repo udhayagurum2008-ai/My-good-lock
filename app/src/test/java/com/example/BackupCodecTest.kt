@@ -47,7 +47,8 @@ class BackupCodecTest {
                 verticalPositionPercent = 0.42f,
                 heightDp = 210f,
                 widthDp = 22f,
-                transparencyPercent = 0.5f,
+                transparencyPercent = 1.0f,
+                handleColorHex = 0xFF818CF8L,
                 hideInGames = false,
                 showFeedbackPill = true,
             ),
@@ -55,7 +56,10 @@ class BackupCodecTest {
                 side = GestureSide.LEFT,
                 verticalPositionPercent = 0.6f,
                 tabHeightDp = 120f,
-                transparencyPercent = 0.25f,
+                tabWidthDp = 3f,
+                transparencyPercent = 1.0f,
+                tabColorHex = 0xFFFFFFFFL,
+                showTab = false,
             ),
             edgeGlowConfig = EdgeGlowConfig(
                 colorHex = 0xFF818CF8L,
@@ -240,6 +244,28 @@ class BackupCodecTest {
         assertEquals(0, decoded.soundModeProfiles[0].ringPercent)
         assertEquals(AudioManager.RINGER_MODE_NORMAL, decoded.soundModeProfiles[0].ringerMode)
         assertFalse(decoded.followWallpaperAccent)
+        // Legacy v1 backups without new fields default safely to visible teal tab/handles
+        assertEquals(0xFF4FD1C5L, gestureConfig.handleColorHex)
+    }
+
+    @Test
+    fun legacySidePanelBackupDefaultsToVisibleTealTab() {
+        val raw = JSONObject().apply {
+            put("schemaVersion", BackupCodec.SCHEMA_VERSION)
+            put("appId", appId)
+            put("preferences", JSONObject().apply {
+                put("sidePanelConfig", JSONObject().apply {
+                    put("side", "RIGHT")
+                    put("transparencyPercent", 1.5) // clamped to 1.0 (invisible)
+                })
+            })
+        }.toString()
+        val decoded = BackupCodec.decodeAndValidate(raw, expectedAppId = appId)
+        val sp = requireNotNull(decoded.sidePanelConfig)
+        assertTrue(sp.showTab)
+        assertEquals(0xFF4FD1C5L, sp.tabColorHex)
+        assertEquals(5f, sp.tabWidthDp, 0.001f)
+        assertEquals(1.0f, sp.transparencyPercent, 0.001f)
     }
 
     @Test(expected = IllegalArgumentException::class)

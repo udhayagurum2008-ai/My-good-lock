@@ -1,11 +1,16 @@
 package com.example.ui.sidepanel
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,12 +24,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Handyman
@@ -56,6 +63,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -65,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.data.local.SidePanelItemEntity
+import com.example.data.model.EdgeHandlePalette
 import com.example.data.model.GestureSide
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.QuickActionType
@@ -74,7 +88,7 @@ import com.example.ui.components.AppPickerDialog
 import com.example.ui.theme.LocalStatusColors
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SidePanelScreen(
     state: SidePanelUiState,
@@ -147,6 +161,8 @@ fun SidePanelScreen(
                                     text = when {
                                         state.isPaused -> "Currently paused by Pause all."
                                         state.isEnabled && !state.accessibilityReady -> "Needs Accessibility service turned on."
+                                        state.isEnabled && !state.config.showTab -> "Edge tab removed. Launch via Edge gesture or Quick Tile."
+                                        state.isEnabled && state.config.transparencyPercent >= 0.995f -> "Invisible touch area on ${state.config.side.label.lowercase()}."
                                         state.isEnabled -> "Edge tab active on ${state.config.side.label.lowercase()}."
                                         else -> "Off by default. Removed instantly by Pause all."
                                     },
@@ -201,44 +217,147 @@ fun SidePanelScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text("Tab placement", style = MaterialTheme.typography.titleSmall)
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                GestureSide.entries.forEachIndexed { index, side ->
-                                    SegmentedButton(
-                                        selected = state.config.side == side,
-                                        onClick = { onUpdateConfig { it.copy(side = side) } },
-                                        shape = SegmentedButtonDefaults.itemShape(
-                                            index = index,
-                                            count = GestureSide.entries.size,
-                                        ),
-                                    ) {
-                                        Text(side.label)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Show edge tab", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = when {
+                                            !state.config.showTab -> "Removed. Open via Edge gesture or Quick Tile."
+                                            state.config.transparencyPercent >= 0.995f -> "Invisible touch area active on ${state.config.side.label.lowercase()}."
+                                            else -> "Tap the strip on ${state.config.side.label.lowercase()} to open."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.config.showTab,
+                                    onCheckedChange = { show -> onUpdateConfig { it.copy(showTab = show) } },
+                                    modifier = Modifier.testTag("side_panel_show_tab_switch"),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SidePanelTabPreview(config = state.config)
+                            }
+
+                            if (state.config.showTab) {
+                                Text("Tab placement", style = MaterialTheme.typography.titleSmall)
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    GestureSide.entries.forEachIndexed { index, side ->
+                                        SegmentedButton(
+                                            selected = state.config.side == side,
+                                            onClick = { onUpdateConfig { it.copy(side = side) } },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = GestureSide.entries.size,
+                                            ),
+                                        ) {
+                                            Text(side.label)
+                                        }
                                     }
                                 }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "Tab color",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        TextButton(
+                                            onClick = { onUpdateConfig { it.copy(transparencyPercent = 1f) } },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("Make invisible (keep touch)", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        EdgeHandlePalette.swatches.forEach { (name, hex) ->
+                                            val selected = state.config.tabColorHex == hex && state.config.transparencyPercent < 0.995f
+                                            val swatchColor = Color(hex)
+                                            val checkTint = if (hex == 0xFFFFFFFFL || hex == 0xFFFBBF24L) Color(0xFF0D0F14) else Color.White
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatchColor)
+                                                    .border(
+                                                        width = if (selected) 2.5.dp else 1.dp,
+                                                        color = if (selected) Color.White else statusColors.cardBorder,
+                                                        shape = CircleShape,
+                                                    )
+                                                    .clickable {
+                                                        onUpdateConfig {
+                                                            it.copy(
+                                                                tabColorHex = hex,
+                                                                transparencyPercent = if (it.transparencyPercent >= 0.995f) 0.35f else it.transparencyPercent,
+                                                            )
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (selected) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "$name selected",
+                                                        tint = checkTint,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                LabeledSlider(
+                                    label = "Vertical position",
+                                    valueText = "${(state.config.verticalPositionPercent * 100).roundToInt()}%",
+                                    value = state.config.verticalPositionPercent,
+                                    range = 0.15f..0.85f,
+                                    onChange = { v -> onUpdateConfig { it.copy(verticalPositionPercent = v) } },
+                                )
+                                LabeledSlider(
+                                    label = "Tab height",
+                                    valueText = "${state.config.tabHeightDp.roundToInt()} dp",
+                                    value = state.config.tabHeightDp,
+                                    range = 60f..200f,
+                                    onChange = { v -> onUpdateConfig { it.copy(tabHeightDp = v) } },
+                                )
+                                LabeledSlider(
+                                    label = "Tab thickness",
+                                    valueText = "${state.config.tabWidthDp.roundToInt()} dp",
+                                    value = state.config.tabWidthDp,
+                                    range = 2f..12f,
+                                    onChange = { v -> onUpdateConfig { it.copy(tabWidthDp = v) } },
+                                )
+                                LabeledSlider(
+                                    label = "Transparency",
+                                    valueText = if (state.config.transparencyPercent >= 0.995f) {
+                                        "100% (invisible)"
+                                    } else {
+                                        "${(state.config.transparencyPercent * 100).roundToInt()}%"
+                                    },
+                                    value = state.config.transparencyPercent,
+                                    range = 0f..1f,
+                                    onChange = { v -> onUpdateConfig { it.copy(transparencyPercent = v) } },
+                                )
                             }
-                            LabeledSlider(
-                                label = "Vertical position",
-                                valueText = "${(state.config.verticalPositionPercent * 100).roundToInt()}%",
-                                value = state.config.verticalPositionPercent,
-                                range = 0.15f..0.85f,
-                                onChange = { v -> onUpdateConfig { it.copy(verticalPositionPercent = v) } },
-                            )
-                            LabeledSlider(
-                                label = "Tab height",
-                                valueText = "${state.config.tabHeightDp.roundToInt()} dp",
-                                value = state.config.tabHeightDp,
-                                range = 60f..200f,
-                                onChange = { v -> onUpdateConfig { it.copy(tabHeightDp = v) } },
-                            )
-                            LabeledSlider(
-                                label = "Transparency",
-                                valueText = "${(state.config.transparencyPercent * 100).roundToInt()}%",
-                                value = state.config.transparencyPercent,
-                                range = 0f..0.9f,
-                                onChange = { v -> onUpdateConfig { it.copy(transparencyPercent = v) } },
-                            )
                         }
                     }
                 }
@@ -495,3 +614,60 @@ private fun LabeledSlider(
         Slider(value = value, onValueChange = onChange, valueRange = range)
     }
 }
+
+@Composable
+private fun SidePanelTabPreview(config: SidePanelConfig) {
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val surfaceColor = MaterialTheme.colorScheme.background
+    val alpha = (1f - config.transparencyPercent).coerceIn(0f, 1f)
+    val tabColor = Color(config.tabColorHex).copy(alpha = alpha)
+
+    Canvas(
+        modifier = Modifier
+            .width(104.dp)
+            .height(176.dp),
+    ) {
+        drawRoundRect(
+            color = surfaceColor,
+            cornerRadius = CornerRadius(22f, 22f),
+        )
+        drawRoundRect(
+            color = outlineColor,
+            cornerRadius = CornerRadius(22f, 22f),
+            style = Stroke(width = 3f),
+        )
+        // Punch-hole camera dot
+        drawCircle(
+            color = outlineColor,
+            radius = 3.5f,
+            center = Offset(size.width / 2f, 14f),
+        )
+        if (!config.showTab) return@Canvas
+
+        val heightFrac = (config.tabHeightDp / 400f).coerceIn(0.14f, 0.50f)
+        val tabH = size.height * heightFrac
+        val tabW = (config.tabWidthDp * 1.4f).coerceIn(4f, 18f)
+        val topY = (size.height * config.verticalPositionPercent - tabH / 2f)
+            .coerceIn(10f, size.height - tabH - 10f)
+        val leftX = if (config.side == GestureSide.LEFT) 3f else size.width - tabW - 3f
+
+        if (alpha <= 0.01f) {
+            // Subtle outline in preview only so user knows where the invisible tap strip sits
+            drawRoundRect(
+                color = outlineColor.copy(alpha = 0.55f),
+                topLeft = Offset(leftX, topY),
+                size = Size(tabW, tabH),
+                cornerRadius = CornerRadius(6f, 6f),
+                style = Stroke(width = 1.5f),
+            )
+        } else {
+            drawRoundRect(
+                color = tabColor,
+                topLeft = Offset(leftX, topY),
+                size = Size(tabW, tabH),
+                cornerRadius = CornerRadius(6f, 6f),
+            )
+        }
+    }
+}
+

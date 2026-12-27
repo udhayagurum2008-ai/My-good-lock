@@ -65,10 +65,14 @@ class SidePanelOverlayController(
     ) {
         this.config = config
         this.items = items
-        this.shouldShowTab = enabled && !isPaused && isScreenOn
+        this.shouldShowTab = enabled && !isPaused && isScreenOn && config.showTab
 
-        if (!shouldShowTab) {
+        if (!enabled || isPaused || !isScreenOn) {
             removeAll()
+            return
+        }
+        if (!config.showTab) {
+            removeTab()
             return
         }
 
@@ -97,7 +101,7 @@ class SidePanelOverlayController(
     private fun buildTabParams(): WindowManager.LayoutParams {
         val screenHeight = currentScreenHeightPx()
         val tabHeightPx = dpToPx(config.tabHeightDp).coerceAtLeast(dpToPx(48f))
-        val tabWidthPx = dpToPx(20f)
+        val tabWidthPx = dpToPx(config.tabWidthDp.coerceAtLeast(2f) + 15f)
         val centerY = (screenHeight * config.verticalPositionPercent).roundToInt()
         val topY = (centerY - tabHeightPx / 2).coerceIn(0, (screenHeight - tabHeightPx).coerceAtLeast(0))
 
@@ -127,7 +131,7 @@ class SidePanelOverlayController(
         }
         val bar = View(service)
         val barLp = FrameLayout.LayoutParams(
-            dpToPx(5f),
+            dpToPx(config.tabWidthDp.coerceIn(2f, 12f)),
             FrameLayout.LayoutParams.MATCH_PARENT,
             if (config.side == GestureSide.LEFT) Gravity.START else Gravity.END,
         )
@@ -138,18 +142,31 @@ class SidePanelOverlayController(
 
     private fun applyTabVisuals(container: View) {
         val bar = (container as? FrameLayout)?.getChildAt(0) ?: return
-        val alphaInt = ((1f - config.transparencyPercent.coerceIn(0f, 0.9f)) * 255).roundToInt()
-        bar.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            val r = dpToPx(6f).toFloat()
-            cornerRadii = if (config.side == GestureSide.LEFT) {
-                floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-            } else {
-                floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+        val alphaInt = ((1f - config.transparencyPercent.coerceIn(0f, 1f)) * 255).roundToInt()
+        val baseColor = config.tabColorHex.toInt()
+        bar.background = if (alphaInt <= 0) {
+            null
+        } else {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                val r = dpToPx(6f).toFloat()
+                cornerRadii = if (config.side == GestureSide.LEFT) {
+                    floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                } else {
+                    floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+                }
+                setColor(
+                    Color.argb(
+                        alphaInt,
+                        Color.red(baseColor),
+                        Color.green(baseColor),
+                        Color.blue(baseColor),
+                    ),
+                )
             }
-            setColor(Color.argb(alphaInt, 0x4F, 0xD1, 0xC5))
         }
         val lp = bar.layoutParams as? FrameLayout.LayoutParams ?: return
+        lp.width = dpToPx(config.tabWidthDp.coerceIn(2f, 12f))
         lp.gravity = if (config.side == GestureSide.LEFT) Gravity.START else Gravity.END
         bar.layoutParams = lp
     }
@@ -401,11 +418,15 @@ class SidePanelOverlayController(
         panelBackdropView = null
     }
 
-    fun removeAll() {
-        closePanel()
+    fun removeTab() {
         val view = tabView ?: return
         runCatching { windowManager.removeViewImmediate(view) }
         tabView = null
+    }
+
+    fun removeAll() {
+        closePanel()
+        removeTab()
     }
 
     private fun currentScreenHeightPx(): Int {

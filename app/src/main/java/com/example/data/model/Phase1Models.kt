@@ -68,13 +68,27 @@ enum class QuickActionType(
     }
 }
 
+object EdgeHandlePalette {
+    val swatches: List<Pair<String, Long>> = listOf(
+        "Teal" to 0xFF4FD1C5L,
+        "Indigo" to 0xFF818CF8L,
+        "White" to 0xFFFFFFFFL,
+        "Silver" to 0xFF94A3B8L,
+        "Dark" to 0xFF1E222EL,
+        "Emerald" to 0xFF34D399L,
+        "Amber" to 0xFFFBBF24L,
+        "Coral" to 0xFFF87171L,
+    )
+}
+
 data class GestureConfig(
     val leftEnabled: Boolean = true,
     val rightEnabled: Boolean = true,
     val verticalPositionPercent: Float = 0.55f, // 0.15 .. 0.85
     val heightDp: Float = 180f,                 // 60 .. 340
     val widthDp: Float = 18f,                   // 8 .. 36
-    val transparencyPercent: Float = 0.65f,     // 0.0 (solid) .. 0.95 (almost invisible)
+    val transparencyPercent: Float = 0.65f,     // 0.0 (solid) .. 1.0 (completely invisible)
+    val handleColorHex: Long = 0xFF4FD1C5L,
     val hideInGames: Boolean = true,
     val showFeedbackPill: Boolean = true,
 )
@@ -83,7 +97,10 @@ data class SidePanelConfig(
     val side: GestureSide = GestureSide.RIGHT,
     val verticalPositionPercent: Float = 0.45f, // 0.15 .. 0.85
     val tabHeightDp: Float = 110f,              // 60 .. 200
-    val transparencyPercent: Float = 0.35f,     // 0.0 .. 0.9
+    val tabWidthDp: Float = 5f,                 // 2 .. 12
+    val transparencyPercent: Float = 0.35f,     // 0.0 (solid) .. 1.0 (completely invisible)
+    val tabColorHex: Long = 0xFF4FD1C5L,
+    val showTab: Boolean = true,                // false removes the edge strip completely
 )
 
 data class GestureBinding(

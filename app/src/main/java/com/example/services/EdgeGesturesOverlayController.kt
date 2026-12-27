@@ -142,13 +142,22 @@ class EdgeGesturesOverlayController(
 
     private fun applyHandleVisuals(container: View, side: GestureSide) {
         val pill = (container as? FrameLayout)?.getChildAt(0) ?: return
-        val alphaInt = ((1f - config.transparencyPercent.coerceIn(0f, 0.95f)) * 255).roundToInt()
-        // Electric Cyan-Teal #4FD1C5
-        val fillColor = Color.argb(alphaInt, 0x4F, 0xD1, 0xC5)
-        pill.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(4f).toFloat()
-            setColor(fillColor)
+        val alphaInt = ((1f - config.transparencyPercent.coerceIn(0f, 1f)) * 255).roundToInt()
+        if (alphaInt <= 0) {
+            pill.background = null
+        } else {
+            val baseColor = config.handleColorHex.toInt()
+            val fillColor = Color.argb(
+                alphaInt,
+                Color.red(baseColor),
+                Color.green(baseColor),
+                Color.blue(baseColor),
+            )
+            pill.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(4f).toFloat()
+                setColor(fillColor)
+            }
         }
         val lp = pill.layoutParams as? FrameLayout.LayoutParams ?: return
         lp.gravity = if (side == GestureSide.LEFT) Gravity.START else Gravity.END

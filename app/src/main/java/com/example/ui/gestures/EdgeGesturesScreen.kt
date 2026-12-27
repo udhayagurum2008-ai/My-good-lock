@@ -2,10 +2,14 @@ package com.example.ui.gestures
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,10 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -51,13 +57,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.model.EdgeHandlePalette
 import com.example.data.model.GestureConfig
 import com.example.data.model.GestureSide
 import com.example.data.model.QuickActionType
@@ -66,7 +75,7 @@ import com.example.ui.components.AppPickerDialog
 import com.example.ui.theme.LocalStatusColors
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EdgeGesturesScreen(
     state: EdgeGesturesUiState,
@@ -274,11 +283,73 @@ fun EdgeGesturesScreen(
                             )
                             SliderSettingRow(
                                 label = "Transparency",
-                                valueLabel = "${(state.config.transparencyPercent * 100).roundToInt()}%",
+                                valueLabel = if (state.config.transparencyPercent >= 0.995f) {
+                                    "100% (invisible)"
+                                } else {
+                                    "${(state.config.transparencyPercent * 100).roundToInt()}%"
+                                },
                                 value = state.config.transparencyPercent,
-                                valueRange = 0f..0.95f,
+                                valueRange = 0f..1f,
                                 onValueChange = { v -> onUpdateConfig { it.copy(transparencyPercent = v) } },
                             )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "Handle color",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = { onUpdateConfig { it.copy(transparencyPercent = 1f) } },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("Make invisible", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    EdgeHandlePalette.swatches.forEach { (name, hex) ->
+                                        val selected = state.config.handleColorHex == hex && state.config.transparencyPercent < 0.995f
+                                        val swatchColor = Color(hex)
+                                        val checkTint = if (hex == 0xFFFFFFFFL || hex == 0xFFFBBF24L) Color(0xFF0D0F14) else Color.White
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                                .border(
+                                                    width = if (selected) 2.5.dp else 1.dp,
+                                                    color = if (selected) Color.White else statusColors.cardBorder,
+                                                    shape = CircleShape,
+                                                )
+                                                .clickable {
+                                                    onUpdateConfig {
+                                                        it.copy(
+                                                            handleColorHex = hex,
+                                                            transparencyPercent = if (it.transparencyPercent >= 0.995f) 0.5f else it.transparencyPercent,
+                                                        )
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "$name selected",
+                                                    tint = checkTint,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -513,9 +584,10 @@ fun EdgeGesturesScreen(
 private fun GesturePreviewCanvas(config: GestureConfig) {
     val outlineColor = MaterialTheme.colorScheme.outline
     val surfaceColor = MaterialTheme.colorScheme.background
-    val handleColor = MaterialTheme.colorScheme.primary.copy(
-        alpha = (1f - config.transparencyPercent).coerceIn(0.1f, 1f),
-    )
+    val alpha = (1f - config.transparencyPercent).coerceIn(0f, 1f)
+    val baseColor = Color(config.handleColorHex)
+    val handleColor = baseColor.copy(alpha = alpha)
+    val guideColor = baseColor.copy(alpha = if (alpha <= 0.01f) 0.2f else 0.28f)
 
     Canvas(
         modifier = Modifier
@@ -543,27 +615,47 @@ private fun GesturePreviewCanvas(config: GestureConfig) {
         val topY = (size.height * config.verticalPositionPercent - handleH / 2f)
             .coerceIn(12f, size.height - handleH - 12f)
         val midY = topY + handleH / 2f
-        val guideColor = handleColor.copy(alpha = 0.28f)
+        val invisibleOutline = outlineColor.copy(alpha = 0.45f)
 
         if (config.leftEnabled) {
-            drawRoundRect(
-                color = handleColor,
-                topLeft = Offset(3f, topY),
-                size = Size(handleW, handleH),
-                cornerRadius = CornerRadius(8f, 8f),
-            )
+            if (alpha <= 0.01f) {
+                drawRoundRect(
+                    color = invisibleOutline,
+                    topLeft = Offset(3f, topY),
+                    size = Size(handleW, handleH),
+                    cornerRadius = CornerRadius(8f, 8f),
+                    style = Stroke(width = 1.5f),
+                )
+            } else {
+                drawRoundRect(
+                    color = handleColor,
+                    topLeft = Offset(3f, topY),
+                    size = Size(handleW, handleH),
+                    cornerRadius = CornerRadius(8f, 8f),
+                )
+            }
             // Straight, Diagonal Up (~28 deg), Diagonal Down (~28 deg) guides
             drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 30f, midY), strokeWidth = 2f)
             drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 28f, midY - 14f), strokeWidth = 2f)
             drawLine(guideColor, Offset(handleW + 6f, midY), Offset(handleW + 28f, midY + 14f), strokeWidth = 2f)
         }
         if (config.rightEnabled) {
-            drawRoundRect(
-                color = handleColor,
-                topLeft = Offset(size.width - handleW - 3f, topY),
-                size = Size(handleW, handleH),
-                cornerRadius = CornerRadius(8f, 8f),
-            )
+            if (alpha <= 0.01f) {
+                drawRoundRect(
+                    color = invisibleOutline,
+                    topLeft = Offset(size.width - handleW - 3f, topY),
+                    size = Size(handleW, handleH),
+                    cornerRadius = CornerRadius(8f, 8f),
+                    style = Stroke(width = 1.5f),
+                )
+            } else {
+                drawRoundRect(
+                    color = handleColor,
+                    topLeft = Offset(size.width - handleW - 3f, topY),
+                    size = Size(handleW, handleH),
+                    cornerRadius = CornerRadius(8f, 8f),
+                )
+            }
             drawLine(guideColor, Offset(size.width - handleW - 6f, midY), Offset(size.width - handleW - 30f, midY), strokeWidth = 2f)
             drawLine(guideColor, Offset(size.width - handleW - 6f, midY), Offset(size.width - handleW - 28f, midY - 14f), strokeWidth = 2f)
             drawLine(guideColor, Offset(size.width - handleW - 6f, midY), Offset(size.width - handleW - 28f, midY + 14f), strokeWidth = 2f)
